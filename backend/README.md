@@ -113,6 +113,103 @@ Apply [schema.sql](file:///c:/PayeeGuard%20AI%20Backend/backend/schema.sql) to y
 | `GET` | `/api/payments?limit=50&offset=0&status=&supplierId=` | Retrieve payment verification history |
 | `GET` | `/api/dashboard/stats` | Aggregated supplier/verification counts, status breakdown, amounts, and recent 5 checks |
 
+### Supplier Management API
+
+#### `POST /api/suppliers` — Register a Trusted Supplier
+
+| Field | Type | Required | Validation / Notes |
+| --- | --- | --- | --- |
+| `id` (or `supplierId`) | `string` | Yes | 2–64 chars (`[A-Za-z0-9_-]`), unique |
+| `beneficiaryName` | `string` | Yes | 2–255 chars |
+| `accountNumber` | `string` | Yes | 6–34 alphanumeric chars after stripping spaces/hyphens (must contain digits); never returned unmasked |
+| `ifsc` | `string` | Yes | 11-character Indian IFSC format (`^[A-Z]{4}0[A-Z0-9]{6}$`), normalized to uppercase |
+| `name` | `string` | No | 2–255 chars when provided; defaults to `beneficiaryName` |
+| `bankName` | `string` | No | Up to 255 chars |
+| `verifiedContactEmail` | `string` | No | Valid email format, up to 255 chars |
+| `verifiedContactPhone` | `string` | No | Phone characters (`+`, digits, spaces, `-`, `()`), 7–15 digits |
+| `isVerified` | `boolean` | No | Defaults to `true` |
+| `notes` | `string` | No | Up to 1000 chars |
+
+**Example Request**
+
+```json
+{
+  "id": "SUP003",
+  "name": "Metro Office Supplies Pvt Ltd",
+  "beneficiaryName": "Metro Office Supplies",
+  "accountNumber": "445566778899",
+  "ifsc": "ICIC0005678",
+  "bankName": "Demo Bank",
+  "verifiedContactEmail": "finance@metro.example",
+  "verifiedContactPhone": "+91-9800000003",
+  "isVerified": true
+}
+```
+
+**Example Success Response (`201 Created`)**
+
+```json
+{
+  "id": "SUP003",
+  "name": "Metro Office Supplies Pvt Ltd",
+  "beneficiaryName": "Metro Office Supplies",
+  "accountNumberMasked": "********8899",
+  "accountLast4": "8899",
+  "ifsc": "ICIC0005678",
+  "bankName": "Demo Bank",
+  "verifiedContactEmail": "finance@metro.example",
+  "verifiedContactPhone": "+91-9800000003",
+  "isVerified": true,
+  "notes": null,
+  "createdAt": "2026-12-19T05:10:00+00:00",
+  "updatedAt": "2026-12-19T05:10:00+00:00"
+}
+```
+
+**Status codes:** `201` Created, `400` Invalid JSON or validation error, `405` Method not allowed, `409` Duplicate supplier ID, `413` Body exceeds 64 KB, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
+
+#### `GET /api/suppliers` — List Registered Suppliers
+
+| Query Param | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `limit` | `integer` | `50` | `1` to `100` |
+| `offset` | `integer` | `0` | `>= 0` |
+
+**Example Success Response (`200 OK`)**
+
+```json
+{
+  "suppliers": [
+    {
+      "id": "SUP001",
+      "name": "ABC Suppliers Pvt Ltd",
+      "beneficiaryName": "ABC Suppliers",
+      "accountNumberMasked": "********9012",
+      "accountLast4": "9012",
+      "ifsc": "ABCD0001234",
+      "bankName": "Demo National Bank",
+      "verifiedContactEmail": "accounts@abcsuppliers.example",
+      "verifiedContactPhone": "+91-9800000001",
+      "isVerified": true,
+      "notes": null,
+      "createdAt": "2026-12-19T05:00:00+00:00",
+      "updatedAt": "2026-12-19T05:00:00+00:00"
+    }
+  ],
+  "count": 1,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+**Status codes:** `200` OK, `400` Invalid pagination parameters, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
+
+#### `GET /api/suppliers/{id}` — Retrieve Individual Supplier
+
+- Path parameter `{id}` must match `[A-Za-z0-9_-]{2,64}`.
+- **Success (`200 OK`):** Returns the single masked supplier object (same shape as `POST /api/suppliers`).
+- **Status codes:** `200` OK, `400` Invalid supplier ID format, `404` Supplier not found, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
+
 ### Example Verification Request
 
 `POST /api/payments/verify`

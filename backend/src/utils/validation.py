@@ -109,6 +109,8 @@ def validate_supplier_payload(data: Any) -> dict[str, Any]:
 
     beneficiary_name = _require_string(data, "beneficiaryName", errors, min_len=2, max_len=255)
     raw_name = _optional_string(data, "name", errors, max_len=255)
+    if raw_name is not None and len(raw_name) < 2:
+        errors.append({"field": "name", "message": "name must be at least 2 characters."})
     name = raw_name if raw_name else beneficiary_name
 
     raw_account = _require_string(data, "accountNumber", errors, min_len=6, max_len=40)
@@ -139,10 +141,15 @@ def validate_supplier_payload(data: Any) -> dict[str, Any]:
         )
 
     verified_phone = _optional_string(data, "verifiedContactPhone", errors, max_len=64)
-    if verified_phone and not _PHONE_RE.match(verified_phone):
-        errors.append(
-            {"field": "verifiedContactPhone", "message": "Invalid phone number format."}
-        )
+    if verified_phone:
+        digit_count = sum(ch.isdigit() for ch in verified_phone)
+        if not _PHONE_RE.match(verified_phone) or digit_count < 7 or digit_count > 15:
+            errors.append(
+                {
+                    "field": "verifiedContactPhone",
+                    "message": "Invalid phone number format (must contain 7-15 digits).",
+                }
+            )
 
     notes = _optional_string(data, "notes", errors, max_len=1000)
 

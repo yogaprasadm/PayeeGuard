@@ -892,5 +892,182 @@ class DatabaseParameterizedQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(conn.closed)
 
 
+class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.env = FakeEnv()
+
+    async def test_register_supplier_success_and_masks_account(self):
+        row = _sample_supplier_row(
+            id="SUP010",
+            name="Acme Components Pvt Ltd",
+            beneficiary_name="Acme Components",
+            account_number="445566778899",
+            account_number_last4="8899",
+            ifsc="ICIC0005678",
+        )
+        with patch("routes.suppliers.create_supplier", new=AsyncMock(return_value=row)) as mock_create:
+            res = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={
+                        "id": "SUP010",
+                        "name": "Acme Components Pvt Ltd",
+                        "beneficiaryName": "Acme Components",
+                        "accountNumber": "4455 6677 8899",
+                        "ifsc": "icic0005678",
+                        "bankName": "Demo Bank",
+                        "verifiedContactEmail": "ap@acme.example",
+                        "verifiedContactPhone": "+91-9876543210",
+                    },
+                ),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 201)
+        body = json.loads(res.body)
+        self.assertEqual(body["id"], "SUP010")
+        self.assertEqual(body["accountNumberMasked"], "********8899")
+        self.assertEqual(body["accountLast4"], "8899")
+        self.assertEqual(body["ifsc"], "ICIC0005678")
+        self.assertNotIn("445566778899", res.body)
+        self.assertNotIn("accountNumber", body)
+        self.assertNotIn("account_number", body)
+        saved_arg = mock_create.call_args[0][1]
+        self.assertEqual(saved_arg["accountNumber"], "445566778899")
+        self.assertEqual(saved_arg["ifsc"], "ICIC0005678")
+
+    async def test_register_supplier_missing_required_fields_returns_400(self):
+        res = await entry.route_request(
+            FakeRequest("POST", "https://api.example/api/suppliers", body={}),
+            self.env,
+        )
+        self.assertEqual(res.status, 400)
+        error = json.loads(res.body)["error"]
+        self.assertEqual(error["code"], "VALIDATION_ERROR")
+        fields = {item["field"] for item in error["details"]}
+        self.assertTrue({"id", "beneficiaryName", "accountNumber", "ifsc"}.issubset(fields))
+
+    async def test_register_supplier_invalid_id_name_and_ifsc_return_400(self):
+        res = await entry.route_request(
+            FakeRequest(
+                "POST",
+                "https://api.example/api/suppliers",
+                body={
+                    "id": "invalid id!",
+                    "name": "X",
+                    "beneficiaryName": "Valid Beneficiary",
+                    "accountNumber": "123456789012",
+                    "ifsc": "ABCD1001234",  # 5th char must be '0'
+                },
+            ),
+            self.env,
+        )
+        self.assertEqual(res.status, 400)
+        fields = {item["field"] for item in json.loads(res.body)["error"]["details"]}
+        self.assertTrue({"id", "name", "ifsc"}.issubset(fields))
+
+    async def test_register_supplier_invalid_email_and_phone_return_400(self):
+        for bad_phone in ("12345", "-------", "()()()()()", "+91-1234567890123456"):
+            res = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={
+                        "id": "SUP011",
+                        "beneficiaryName": "Valid Beneficiary",
+                        "accountNumber": "123456789012",
+                        "ifsc": "ABCD0001234",
+                        "verifiedContactEmail": "bad-email",
+                        "verifiedContactPhone": bad_phone,
+                    },
+                ),
+                self.env,
+            )
+            self.assertEqual(res.status, 400)
+            fields = {item["field"] for item in json.loads(res.body)["error"]["details"]}
+            self.assertIn("verifiedContactEmail", fields)
+            self.assertIn("verifiedContactPhone", fields)
+
+    async def test_register_supplier_duplicate_id_returns_409(self):
+        with patch(
+            "routes.suppliers.create_supplier",
+            new=AsyncMock(side_effect=database.DuplicateResourceError("Supplier 'SUP001' already exists.")),
+        ):
+            res = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={
+                        "id": "SUP001",
+                        "beneficiaryName": "ABC Suppliers",
+                        "accountNumber": "123456789012",
+                        "ifsc": "ABCD0001234",
+                    },
+                ),
+                self.env,
+            )
+        self.assertEqual(res.status, 409)
+        self.assertEqual(json.loads(res.body)["error"]["code"], "CONFLICT")
+
+    async def test_list_suppliers_defaults_and_pagination_validation(self):
+        rows = [_sample_supplier_row(), _sample_supplier_row(id="SUP002", account_number="987654321098", account_number_last4="1098")]
+        with patch("routes.suppliers.list_suppliers", new=AsyncMock(return_value=rows)) as mock_list:
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/suppliers"),
+                self.env,
+            )
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["limit"], 50)
+        self.assertEqual(body["offset"], 0)
+        self.assertEqual(body["count"], 2)
+        self.assertNotIn("123456789012", res.body)
+        self.assertNotIn("987654321098", res.body)
+        mock_list.assert_awaited_once_with(self.env, limit=50, offset=0)
+
+        with patch("routes.suppliers.list_suppliers", new=AsyncMock(return_value=[])) as mock_max:
+            res_max = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/suppliers?limit=100&offset=20"),
+                self.env,
+            )
+        self.assertEqual(res_max.status, 200)
+        mock_max.assert_awaited_once_with(self.env, limit=100, offset=20)
+
+        for query in ("limit=0", "limit=101", "limit=-1", "limit=abc", "offset=-1", "offset=xyz"):
+            bad = await entry.route_request(
+                FakeRequest("GET", f"https://api.example/api/suppliers?{query}"),
+                self.env,
+            )
+            self.assertEqual(bad.status, 400, f"Expected 400 for query '{query}'")
+
+    async def test_get_supplier_existing_invalid_and_missing(self):
+        row = _sample_supplier_row()
+        with patch("routes.suppliers.get_supplier_by_id", new=AsyncMock(return_value=row)):
+            ok = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/suppliers/SUP001"),
+                self.env,
+            )
+        self.assertEqual(ok.status, 200)
+        body = json.loads(ok.body)
+        self.assertEqual(body["id"], "SUP001")
+        self.assertEqual(body["accountNumberMasked"], "********9012")
+        self.assertNotIn("123456789012", ok.body)
+
+        bad_id = await entry.route_request(
+            FakeRequest("GET", "https://api.example/api/suppliers/SUP%20BAD!"),
+            self.env,
+        )
+        self.assertEqual(bad_id.status, 400)
+
+        with patch("routes.suppliers.get_supplier_by_id", new=AsyncMock(return_value=None)):
+            missing = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/suppliers/SUP404"),
+                self.env,
+            )
+        self.assertEqual(missing.status, 404)
+        self.assertEqual(json.loads(missing.body)["error"]["code"], "NOT_FOUND")
+
+
 if __name__ == "__main__":
     unittest.main()
