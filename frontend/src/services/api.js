@@ -13,8 +13,44 @@ const FORCE_MOCK = String(import.meta.env.VITE_USE_MOCK || '').toLowerCase() ===
  * or VITE_USE_MOCK=true. Once the Python Cloudflare Workers backend is running
  * (e.g. VITE_API_URL=http://localhost:8787), all requests go straight to the API.
  */
-export const IS_MOCK_MODE = !RAW_API_URL || FORCE_MOCK;
+export const IS_MOCK_MODE = FORCE_MOCK;
 export const API_BASE_URL = RAW_API_URL;
+
+const ACCESS_TOKEN_KEY = 'payeeguard_access_token';
+
+export function getStoredAccessToken() {
+  try {
+    return sessionStorage.getItem(ACCESS_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearStoredAccessToken() {
+  try {
+    sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+  } catch {
+    // Session storage can be unavailable in restricted browser contexts.
+  }
+}
+
+export function storeAccessToken(token) {
+  try {
+    if (token) sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+  } catch {
+    // Session storage can be unavailable in restricted browser contexts.
+  }
+}
+
+export class ApiError extends Error {
+  constructor(message, { status = null, code = '', details = [] } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
 
 let apiConnectionState = 'unknown';
 const apiConnectionListeners = new Set();
@@ -66,18 +102,44 @@ function saveStore(key, value) {
  */
 function normalizeSupplier(raw) {
   if (!raw || typeof raw !== 'object') return raw;
+  const isVerified =
+    typeof raw.isVerified === 'boolean'
+      ? raw.isVerified
+      : typeof raw.is_verified === 'boolean'
+        ? raw.is_verified
+        : raw.is_verified === 1 || raw.is_verified === '1';
+  const accountNumberMasked =
+    raw.accountNumberMasked ??
+    raw.account_number_masked ??
+    raw.accountNumber ??
+    raw.account_number ??
+    '';
   return {
     id: raw.id ?? raw.supplierId ?? raw.supplier_id ?? '',
     supplierName: raw.supplierName ?? raw.supplier_name ?? raw.name ?? '',
     beneficiaryName:
       raw.beneficiaryName ?? raw.beneficiary_name ?? raw.verifiedBeneficiaryName ?? '',
-    accountNumber: String(
-      raw.accountNumber ?? raw.account_number ?? raw.bankAccountNumber ?? ''
-    ),
+    accountNumberMasked: String(accountNumberMasked),
+    accountNumber: String(accountNumberMasked),
+    accountLast4: raw.accountLast4 ?? raw.account_last4 ?? '',
     ifsc: String(raw.ifsc ?? raw.ifscCode ?? raw.ifsc_code ?? '').toUpperCase(),
-    email: raw.email ?? raw.emailAddress ?? raw.email_address ?? '',
-    contactNumber: raw.contactNumber ?? raw.contact_number ?? raw.phone ?? '',
-    status: String(raw.status ?? 'VERIFIED').toUpperCase(),
+    bankName: raw.bankName ?? raw.bank_name ?? '',
+    email:
+      raw.email ??
+      raw.emailAddress ??
+      raw.email_address ??
+      raw.verifiedContactEmail ??
+      raw.verified_contact_email ??
+      '',
+    contactNumber:
+      raw.contactNumber ??
+      raw.contact_number ??
+      raw.phone ??
+      raw.verifiedContactPhone ??
+      raw.verified_contact_phone ??
+      '',
+    isVerified,
+    status: isVerified ? 'VERIFIED' : 'UNVERIFIED',
     createdAt: raw.createdAt ?? raw.created_at ?? null,
   };
 }
@@ -106,6 +168,8 @@ function normalizePayment(raw, fallbackBody = {}) {
       merged.id ??
       merged.paymentId ??
       merged.payment_id ??
+      merged.verificationId ??
+      merged.verification_id ??
       merged.referenceId ??
       '',
     supplierId: merged.supplierId ?? merged.supplier_id ?? '',
@@ -113,7 +177,20 @@ function normalizePayment(raw, fallbackBody = {}) {
     invoiceNumber: merged.invoiceNumber ?? merged.invoice_number ?? '',
     amount,
     beneficiaryName: merged.beneficiaryName ?? merged.beneficiary_name ?? '',
-    accountNumber: String(merged.accountNumber ?? merged.account_number ?? ''),
+    accountNumber: String(
+      merged.accountNumber ??
+      merged.account_number ??
+      merged.accountNumberMasked ??
+      merged.account_number_masked ??
+      ''
+    ),
+    accountNumberMasked: String(
+      merged.accountNumberMasked ??
+      merged.account_number_masked ??
+      merged.accountNumber ??
+      merged.account_number ??
+      ''
+    ),
     ifsc: String(merged.ifsc ?? merged.ifsc_code ?? '').toUpperCase(),
     paymentInstructions:
       merged.paymentInstructions ?? merged.payment_instructions ?? '',
@@ -170,18 +247,25 @@ async function apiFetch(endpoint, options = {}) {
     setApiConnectionState('checking');
   }
 
+  const token = getStoredAccessToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token && endpoint !== '/api/auth/login'
+      ? { Authorization: `Bearer ${token}` }
+      : {}),
+    ...(options.headers || {}),
+  };
+
   let response;
   try {
     response = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
+      headers,
       ...options,
+      headers,
     });
   } catch (error) {
     setApiConnectionState('unavailable');
-    throw error;
+    throw new ApiError('Unable to reach the API.', { status: null, code: 'NETWORK_ERROR' });
   }
   setApiConnectionState('connected');
 
@@ -191,12 +275,57 @@ async function apiFetch(endpoint, options = {}) {
     : await response.text();
 
   if (!response.ok) {
+    const payload = typeof data === 'object' && data ? data : {};
+    const nested = payload.error && typeof payload.error === 'object' ? payload.error : null;
     const message =
-      (typeof data === 'object' && data && (data.message || data.error || data.detail)) ||
+      nested?.message ||
+      payload.message ||
+      payload.detail ||
+      (typeof payload.error === 'string' ? payload.error : '') ||
       `Request failed with status ${response.status}`;
-    throw new Error(message);
+    if (response.status === 401) {
+      clearStoredAccessToken();
+      window.dispatchEvent(new Event('payeeguard:auth-expired'));
+    }
+    throw new ApiError(message, {
+      status: response.status,
+      code: nested?.code || payload.code || '',
+      details: nested?.details || payload.details || [],
+    });
   }
 
+  return data;
+}
+
+export async function login(credentials) {
+  const url = `${API_BASE_URL}/api/auth/login`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: credentials.username,
+      password: credentials.password,
+    }),
+  });
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await response.json()
+    : await response.text();
+  if (!response.ok) {
+    const payload = typeof data === 'object' && data ? data : {};
+    const nested = payload.error && typeof payload.error === 'object' ? payload.error : null;
+    const message =
+      nested?.message ||
+      payload.message ||
+      payload.detail ||
+      (typeof payload.error === 'string' ? payload.error : '') ||
+      `Login failed with status ${response.status}`;
+    throw new ApiError(message, {
+      status: response.status,
+      code: nested?.code || payload.code || '',
+      details: nested?.details || payload.details || [],
+    });
+  }
   return data;
 }
 
@@ -235,12 +364,16 @@ export async function getSupplierById(id) {
  */
 export async function registerSupplier(payload) {
   const body = {
-    supplierName: payload.supplierName.trim(),
+    id: payload.id.trim(),
+    name: payload.name?.trim() || payload.supplierName?.trim() || '',
     beneficiaryName: payload.beneficiaryName.trim(),
     accountNumber: payload.accountNumber.replace(/\s+/g, ''),
     ifsc: payload.ifsc.trim().toUpperCase(),
-    email: payload.email.trim(),
-    contactNumber: payload.contactNumber.trim(),
+    bankName: payload.bankName?.trim() || undefined,
+    verifiedContactEmail: payload.verifiedContactEmail?.trim() || payload.email?.trim() || undefined,
+    verifiedContactPhone:
+      payload.verifiedContactPhone?.trim() || payload.contactNumber?.trim() || undefined,
+    notes: payload.notes?.trim() || undefined,
   };
 
   if (IS_MOCK_MODE) {
@@ -248,9 +381,14 @@ export async function registerSupplier(payload) {
     const suppliers = loadStore(STORAGE_KEYS.suppliers, INITIAL_SUPPLIERS);
     const nextNumber = suppliers.length + 1;
     const newSupplier = normalizeSupplier({
-      id: `SUP${String(nextNumber).padStart(3, '0')}`,
-      ...body,
-      status: 'VERIFIED',
+      id: body.id || `SUP${String(nextNumber).padStart(3, '0')}`,
+      name: body.name,
+      beneficiaryName: body.beneficiaryName,
+      accountNumberMasked: body.accountNumber,
+      ifsc: body.ifsc,
+      verifiedContactEmail: body.verifiedContactEmail,
+      verifiedContactPhone: body.verifiedContactPhone,
+      isVerified: false,
       createdAt: new Date().toISOString(),
     });
     saveStore(STORAGE_KEYS.suppliers, [newSupplier, ...suppliers]);
@@ -418,24 +556,44 @@ export async function getDashboardStats() {
   const raw = await apiFetch('/api/dashboard/stats');
   const stats = raw.stats || raw.data || raw;
 
-  const recentRaw = stats.recentPayments ?? stats.recent_payments;
-  const alertsRaw = stats.riskAlerts ?? stats.risk_alerts;
+  const statusBreakdown = stats.statusBreakdown ?? stats.status_breakdown ?? {};
+  const recentRaw =
+    stats.recentPayments ??
+    stats.recent_payments ??
+    stats.recentVerifications ??
+    stats.recent_verifications ??
+    [];
+  const recentPayments = Array.isArray(recentRaw)
+    ? recentRaw.map((p) => normalizePayment(p))
+    : [];
+  const alertsRaw =
+    stats.riskAlerts ??
+    stats.risk_alerts ??
+    recentPayments.filter(
+      (p) => normalizeRiskStatus(p.status) !== RISK_STATUS.SAFE
+    );
 
   return {
     totalSuppliers: stats.totalSuppliers ?? stats.total_suppliers ?? null,
     totalPayments:
+      stats.totalVerifications ??
+      stats.total_verifications ??
       stats.totalPayments ??
       stats.total_payments ??
       stats.totalPaymentRequests ??
       stats.total_payment_requests ??
       null,
     safePayments:
+      statusBreakdown.SAFE ??
+      statusBreakdown.safe ??
       stats.safePayments ??
       stats.safe_payments ??
       stats.safeTransactions ??
       stats.safe_transactions ??
       null,
     suspiciousPayments:
+      statusBreakdown.SUSPICIOUS ??
+      statusBreakdown.suspicious ??
       stats.suspiciousPayments ??
       stats.suspicious_payments ??
       stats.suspiciousTransactions ??
@@ -443,16 +601,23 @@ export async function getDashboardStats() {
       null,
     suspiciousOnlyCount: stats.suspiciousOnlyCount ?? stats.suspicious_only_count,
     highRiskPayments:
-      stats.highRiskPayments ?? stats.high_risk_payments ?? stats.highRisk ?? null,
+      statusBreakdown.HIGH_RISK ??
+      statusBreakdown.high_risk ??
+      stats.highRiskPayments ??
+      stats.high_risk_payments ??
+      stats.highRisk ??
+      null,
     pendingVerifications:
+      stats.pendingVerificationCount ??
+      stats.pending_verification_count ??
+      statusBreakdown.PENDING_VERIFICATION ??
+      statusBreakdown.pending_verification ??
       stats.pendingVerifications ??
       stats.pending_verifications ??
       stats.pendingPayments ??
       stats.pending_payments ??
       null,
-    recentPayments: Array.isArray(recentRaw)
-      ? recentRaw.map((p) => normalizePayment(p))
-      : null,
+    recentPayments,
     riskAlerts: Array.isArray(alertsRaw)
       ? alertsRaw.map((p) => normalizePayment(p))
       : null,

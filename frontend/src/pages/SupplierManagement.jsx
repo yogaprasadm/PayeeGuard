@@ -635,6 +635,15 @@ export default function SupplierManagement() {
                               </span>
                               <span
                                 className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                                  sup.isVerified
+                                    ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/25'
+                                    : 'bg-slate-500/15 text-slate-300 ring-slate-400/25'
+                                }`}
+                              >
+                                {sup.isVerified ? 'Verified' : 'Unverified'}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
                                   missingFields.length > 0
                                     ? 'bg-yellow-500/15 text-yellow-200 ring-yellow-400/25'
                                     : 'bg-emerald-500/10 text-emerald-200 ring-emerald-400/20'
@@ -769,6 +778,16 @@ export default function SupplierManagement() {
                           : 'Required bank fields are present; account ownership is not verified here'
                       }
                     >
+                      <span
+                        className={
+                          sup.isVerified
+                            ? 'text-emerald-300'
+                            : 'text-slate-300'
+                        }
+                      >
+                        {sup.isVerified ? 'Verified' : 'Unverified'}
+                      </span>
+                      <span className="text-slate-500">·</span>
                       {missingFields.length > 0 ? 'Fields missing' : 'Fields present'}
                     </span>
                   </div>

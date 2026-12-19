@@ -26,6 +26,7 @@ import {
   IS_MOCK_MODE,
   subscribeToApiConnectionState,
 } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import NotificationBell from './NotificationBell';
 
 const NAV_SECTIONS = [
@@ -157,6 +158,7 @@ function SidebarNavItem({ to, label, subtitle, icon: Icon, end }) {
 }
 
 export default function AppLayout({ children }) {
+  const { logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cachedResult, setCachedResult] = useState(() => readLatestCachedResult());
   const sidebarRef = useRef(null);
@@ -396,6 +398,13 @@ export default function AppLayout({ children }) {
                 {IS_MOCK_MODE ? 'Local preview data' : apiConnection.detail}
               </div>
             </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded-lg px-2 py-1 text-[10.5px] font-semibold text-slate-400 hover:bg-white/[0.08] hover:text-white"
+            >
+              Sign out
+            </button>
           </div>
         </div>
       </aside>
