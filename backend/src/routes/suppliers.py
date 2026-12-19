@@ -12,7 +12,7 @@ from services.database import (
     serialize_supplier_public,
 )
 from utils.http import RequestParseError, error_response, json_response, read_json_body
-from utils.security import safe_log, verify_bearer_authorization
+from utils.security import safe_log
 from utils.validation import (
     ValidationError,
     validate_pagination,
@@ -22,23 +22,7 @@ from utils.validation import (
 
 
 async def handle_create_supplier(request: Any, env: Any, cors_origin: str):
-    """POST /api/suppliers - Admin-only registration of an unverified supplier."""
-    admin_token = getattr(env, "SUPPLIER_ADMIN_TOKEN", None)
-    if not isinstance(admin_token, str) or not admin_token.strip():
-        return error_response(
-            "AUTH_CONFIGURATION_ERROR",
-            "Supplier registration authentication is not configured.",
-            status=503,
-            cors_origin=cors_origin,
-        )
-    if not verify_bearer_authorization(request, admin_token):
-        return error_response(
-            "UNAUTHORIZED",
-            "Administrator authorization is required.",
-            status=401,
-            cors_origin=cors_origin,
-        )
-
+    """POST /api/suppliers - Register an unverified supplier (JWT enforced in entry.py)."""
     try:
         body = await read_json_body(request)
         validated = validate_supplier_payload(body)

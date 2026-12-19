@@ -23,7 +23,6 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-_TEST_ADMIN_TOKEN = "test-only-supplier-admin-token"
 
 import entry
 from services import database, verification
@@ -97,7 +96,6 @@ class FakeEnv:
         with_auth: bool = True,
     ):
         self.ALLOWED_ORIGINS = allowed_origins
-        self.SUPPLIER_ADMIN_TOKEN = _TEST_ADMIN_TOKEN
         self.AI = object()
         if with_auth:
             self.DEMO_USERNAME = _TEST_DEMO_USERNAME
@@ -111,10 +109,6 @@ class FakeEnv:
                 password="test_password_never_exposed",
                 database="payeeguard_test",
             )
-
-
-def _admin_headers() -> dict[str, str]:
-    return {"Authorization": f"Bearer {_TEST_ADMIN_TOKEN}"}
 
 
 def _sample_supplier_row(**overrides):
@@ -762,7 +756,6 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                         "accountNumber": "123456789012",
                         "ifsc": "ABCD0001234",
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -783,7 +776,6 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                         "accountNumber": "123456789012",
                         "ifsc": "ABCD0001234",
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1200,13 +1192,13 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                     "POST",
                     "https://api.example/api/suppliers",
                     body=_sample_payment_payload(),
+                    headers={},
                 ),
                 self.env,
             )
 
         self.assertEqual(response.status, 401)
         self.assertEqual(json.loads(response.body)["error"]["code"], "UNAUTHORIZED")
-        self.assertNotIn(_TEST_ADMIN_TOKEN, response.body)
         mock_create.assert_not_awaited()
 
     async def test_register_supplier_with_invalid_secret_returns_401(self):
@@ -1228,14 +1220,13 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("incorrect-test-token", output.getvalue())
         mock_create.assert_not_awaited()
 
-    async def test_register_supplier_fails_closed_when_admin_secret_is_missing(self):
-        del self.env.SUPPLIER_ADMIN_TOKEN
+    async def test_register_supplier_fails_closed_when_auth_secret_is_missing(self):
+        del self.env.AUTH_TOKEN_SECRET
         response = await entry.route_request(
             FakeRequest(
                 "POST",
                 "https://api.example/api/suppliers",
                 body={},
-                headers=_admin_headers(),
             ),
             self.env,
         )
@@ -1255,7 +1246,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "ifsc": "ICIC0005678",
                         "isVerified": True,
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1290,7 +1280,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "verifiedContactEmail": "ap@acme.example",
                         "verifiedContactPhone": "+91-9876543210",
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1302,8 +1291,8 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["accountLast4"], "8899")
         self.assertEqual(body["ifsc"], "ICIC0005678")
         self.assertFalse(body["isVerified"])
-        self.assertNotIn(_TEST_ADMIN_TOKEN, res.body)
-        self.assertNotIn(_TEST_ADMIN_TOKEN, output.getvalue())
+        self.assertNotIn(_TEST_AUTH_TOKEN_SECRET, res.body)
+        self.assertNotIn(_TEST_AUTH_TOKEN_SECRET, output.getvalue())
         self.assertNotIn("445566778899", res.body)
         self.assertNotIn("accountNumber", body)
         self.assertNotIn("account_number", body)
@@ -1326,7 +1315,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "ifsc": "ICIC0005678",
                         "isVerified": False,
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1348,7 +1336,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "ifsc": "ICIC0005678",
                         "isVerified": True,
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1367,7 +1354,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_register_supplier_missing_required_fields_returns_400(self):
         res = await entry.route_request(
-            FakeRequest("POST", "https://api.example/api/suppliers", body={}, headers=_admin_headers()),
+            FakeRequest("POST", "https://api.example/api/suppliers", body={}),
             self.env,
         )
         self.assertEqual(res.status, 400)
@@ -1388,7 +1375,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                     "accountNumber": "123456789012",
                     "ifsc": "ABCD1001234",  # 5th char must be '0'
                 },
-                headers=_admin_headers(),
             ),
             self.env,
         )
@@ -1410,7 +1396,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "verifiedContactEmail": "bad-email",
                         "verifiedContactPhone": bad_phone,
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1434,7 +1419,6 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "accountNumber": "123456789012",
                         "ifsc": "ABCD0001234",
                     },
-                    headers=_admin_headers(),
                 ),
                 self.env,
             )

@@ -147,7 +147,7 @@ Use a unique demo password and a randomly generated signing secret of at least 3
 | `isVerified` | `boolean` | No | `true` is rejected; new suppliers are always created unverified |
 | `notes` | `string` | No | Up to 1000 chars |
 
-Registration requires `Authorization: Bearer <SUPPLIER_ADMIN_TOKEN>`. Configure this value as a local Worker secret for development or a Wrangler secret for deployment. Supplier registration cannot set verification status; a separate authorized review process is required before a supplier is trusted.
+Registration requires the same `Authorization: Bearer <accessToken>` JWT returned by `POST /api/auth/login`. Supplier registration cannot set verification status; a separate authorized review process is required before a supplier is trusted.
 
 **Example Request**
 
@@ -184,7 +184,7 @@ Registration requires `Authorization: Bearer <SUPPLIER_ADMIN_TOKEN>`. Configure 
 }
 ```
 
-**Status codes:** `201` Created, `400` Invalid JSON, validation error, or attempted verification, `401` Missing/invalid administrator authorization, `405` Method not allowed, `409` Duplicate supplier ID, `413` Body exceeds 64 KB, `500` Database/internal error, `503` Missing `SUPPLIER_ADMIN_TOKEN` or invalid `HYPERDRIVE` binding.
+**Status codes:** `201` Created, `400` Invalid JSON, validation error, or attempted verification, `401` Missing/invalid JWT Bearer token, `405` Method not allowed, `409` Duplicate supplier ID, `413` Body exceeds 64 KB, `500` Database/internal error, `503` Missing auth configuration or invalid `HYPERDRIVE` binding.
 
 #### `GET /api/suppliers` — List Registered Suppliers
 
@@ -520,10 +520,9 @@ Edit `backend/.dev.vars` with your local/dev MySQL connection string:
 
 ```env
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=mysql://USER:PASSWORD@127.0.0.1:3306/payeeguard
-SUPPLIER_ADMIN_TOKEN=<locally-generated-high-entropy-secret>
 ```
 
-Keep `.dev.vars` private and untracked. Do not reuse a production administrator secret for local development.
+Keep `.dev.vars` private and untracked.
 
 ### 2. Install Dev Dependencies & Run Locally
 
@@ -551,11 +550,10 @@ python -m unittest discover -s backend/tests -v
 # 1. Health check
 curl http://localhost:8787/api/health
 
-# 2. Register a supplier pending verification (requires SUPPLIER_ADMIN_TOKEN)
-# Set SUPPLIER_ADMIN_TOKEN in your shell using a secure local method; do not put the value in shell history.
+# 2. Register a supplier pending verification (requires JWT Bearer token from POST /api/auth/login)
 curl -X POST http://localhost:8787/api/suppliers \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ${SUPPLIER_ADMIN_TOKEN}" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   -d '{
     "id": "SUP003",
     "beneficiaryName": "Metro Office Supplies",
@@ -612,11 +610,7 @@ curl http://localhost:8787/api/dashboard/stats
 4. **Update `backend/wrangler.jsonc`:**
    - Replace `<YOUR_HYPERDRIVE_CONFIG_ID>` with the ID returned above.
    - Update `vars.ALLOWED_ORIGINS` to your deployed frontend origin (e.g., `"https://payeeguard.pages.dev"`).
-5. **Set the supplier administrator secret** (Wrangler prompts for the value; do not put it in `wrangler.jsonc`):
-  ```bash
-  npx wrangler secret put SUPPLIER_ADMIN_TOKEN
-  ```
-6. **Deploy the Python Worker:**
+5. **Deploy the Python Worker:**
    ```bash
    cd backend
    uv run pywrangler deploy
@@ -631,7 +625,7 @@ curl http://localhost:8787/api/dashboard/stats
 - Strict input validation on IDs, IFSC format, amounts, strings, pagination, status filters, and body size (64 KB max).
 - Bank account numbers are masked in all API responses and stripped before calling the AI module.
 - Structured logs redact passwords, tokens, connection strings, account fields, and long digit runs.
-- Supplier registration requires the `SUPPLIER_ADMIN_TOKEN` secret and always creates an unverified supplier.
+- Supplier registration requires a valid HS256 JWT Bearer token (enforced in `entry.py`) and always creates an unverified supplier.
 - `payment_verifications` stores only masked account numbers and SHA-256 hashes.
 - Critical mismatches cannot be overridden by AI, and payments are never executed.
 - Matching bank details include an explicit disclaimer that bank matching does not prove invoice authenticity.

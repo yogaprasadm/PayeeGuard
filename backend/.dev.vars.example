@@ -3,7 +3,3 @@
 # Wrangler automatically maps this variable to the HYPERDRIVE binding during local dev.
 
 CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=mysql://YOUR_DB_USER:YOUR_DB_PASSWORD@127.0.0.1:3306/payeeguard
-
-# Local-only administrator secret for POST /api/suppliers.
-# Add a unique, high-entropy value to backend/.dev.vars; never commit that file.
-# SUPPLIER_ADMIN_TOKEN=
