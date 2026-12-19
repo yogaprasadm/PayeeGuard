@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "payeeguard-ai-backend",
+  "main": "src/entry.py",
+  // Hyperdrive TCP socket support for Python Workers requires >= 2026-09-08.
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": [
+    "python_workers"
+  ],
+  // Workers AI binding used by Member 3's src/services/risk_engine.py module.
+  "ai": {
+    "binding": "AI"
+  },
+  // Replace <YOUR_HYPERDRIVE_CONFIG_ID> with the ID created by Member 4 via:
+  //   wrangler hyperdrive create payeeguard-mysql --connection-string="mysql://..."
+  // Never commit database passwords or credentials to this file.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<YOUR_HYPERDRIVE_CONFIG_ID>"
+    }
+  ],
+  "vars": {
+    // Set to your deployed frontend origin (comma-separated for multiple origins).
+    "ALLOWED_ORIGINS": "*"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
