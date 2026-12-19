@@ -153,9 +153,16 @@ def validate_supplier_payload(data: Any) -> dict[str, Any]:
 
     notes = _optional_string(data, "notes", errors, max_len=1000)
 
-    is_verified = data.get("isVerified", True)
+    is_verified = data.get("isVerified", False)
     if not isinstance(is_verified, bool):
         errors.append({"field": "isVerified", "message": "isVerified must be a boolean."})
+    elif is_verified:
+        errors.append(
+            {
+                "field": "isVerified",
+                "message": "isVerified cannot be true during supplier registration.",
+            }
+        )
 
     if errors:
         raise ValidationError("Invalid supplier registration payload.", errors)

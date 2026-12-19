@@ -144,7 +144,7 @@ def serialize_supplier_public(row: dict[str, Any]) -> dict[str, Any]:
         "bankName": row.get("bank_name"),
         "verifiedContactEmail": row.get("verified_contact_email"),
         "verifiedContactPhone": row.get("verified_contact_phone"),
-        "isVerified": bool(row.get("is_verified", True)),
+        "isVerified": bool(row.get("is_verified", False)),
         "notes": row.get("notes"),
         "createdAt": _to_iso(row.get("created_at")),
         "updatedAt": _to_iso(row.get("updated_at")),

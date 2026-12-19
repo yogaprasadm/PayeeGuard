@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
     bank_name VARCHAR(255) NULL,
     verified_contact_email VARCHAR(255) NULL,
     verified_contact_phone VARCHAR(64) NULL,
-    is_verified TINYINT(1) NOT NULL DEFAULT 1,
+    is_verified TINYINT(1) NOT NULL DEFAULT 0,
     notes TEXT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

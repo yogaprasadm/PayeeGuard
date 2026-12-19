@@ -257,7 +257,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(result["accountNumber"], "123456789012")
         self.assertEqual(result["ifsc"], "ABCD0001234")
         self.assertEqual(result["name"], "ABC Suppliers")
-        self.assertTrue(result["isVerified"])
+        self.assertFalse(result["isVerified"])
 
     def test_invalid_supplier_payload_rejects_bad_ifsc_and_email(self):
         with self.assertRaises(ValidationError) as ctx:
@@ -1170,6 +1170,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
             account_number="445566778899",
             account_number_last4="8899",
             ifsc="ICIC0005678",
+            is_verified=0,
         )
         with patch("routes.suppliers.create_supplier", new=AsyncMock(return_value=row)) as mock_create:
             res = await entry.route_request(
@@ -1196,12 +1197,65 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["accountNumberMasked"], "********8899")
         self.assertEqual(body["accountLast4"], "8899")
         self.assertEqual(body["ifsc"], "ICIC0005678")
+        self.assertFalse(body["isVerified"])
         self.assertNotIn("445566778899", res.body)
         self.assertNotIn("accountNumber", body)
         self.assertNotIn("account_number", body)
         saved_arg = mock_create.call_args[0][1]
         self.assertEqual(saved_arg["accountNumber"], "445566778899")
         self.assertEqual(saved_arg["ifsc"], "ICIC0005678")
+        self.assertFalse(saved_arg["isVerified"])
+
+    async def test_register_supplier_explicit_false_is_stored_as_unverified(self):
+        row = _sample_supplier_row(id="SUP012", is_verified=0)
+        with patch("routes.suppliers.create_supplier", new=AsyncMock(return_value=row)) as mock_create:
+            response = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={
+                        "id": "SUP012",
+                        "beneficiaryName": "Acme Components",
+                        "accountNumber": "445566778899",
+                        "ifsc": "ICIC0005678",
+                        "isVerified": False,
+                    },
+                ),
+                self.env,
+            )
+
+        self.assertEqual(response.status, 201)
+        self.assertFalse(json.loads(response.body)["isVerified"])
+        self.assertFalse(mock_create.call_args[0][1]["isVerified"])
+
+    async def test_register_supplier_rejects_client_verified_true(self):
+        with patch("routes.suppliers.create_supplier", new=AsyncMock()) as mock_create:
+            response = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={
+                        "id": "SUP013",
+                        "beneficiaryName": "Acme Components",
+                        "accountNumber": "445566778899",
+                        "ifsc": "ICIC0005678",
+                        "isVerified": True,
+                    },
+                ),
+                self.env,
+            )
+
+        self.assertEqual(response.status, 400)
+        error = json.loads(response.body)["error"]
+        self.assertEqual(error["code"], "VALIDATION_ERROR")
+        self.assertIn("isVerified", {item["field"] for item in error["details"]})
+        mock_create.assert_not_awaited()
+
+    def test_supplier_serializer_defaults_missing_verified_flag_to_false(self):
+        row = _sample_supplier_row()
+        del row["is_verified"]
+
+        self.assertFalse(database.serialize_supplier_public(row)["isVerified"])
 
     async def test_register_supplier_missing_required_fields_returns_400(self):
         res = await entry.route_request(
@@ -1320,6 +1374,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         body = json.loads(ok.body)
         self.assertEqual(body["id"], "SUP001")
         self.assertEqual(body["accountNumberMasked"], "********9012")
+        self.assertTrue(body["isVerified"])
         self.assertNotIn("123456789012", ok.body)
 
         bad_id = await entry.route_request(
