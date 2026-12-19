@@ -560,6 +560,39 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 401)
         self.assertEqual(json.loads(response.body)["error"]["code"], "UNAUTHORIZED")
 
+    async def test_unknown_api_path_requires_authentication_before_not_found(self):
+        unauthenticated = await entry.route_request(
+            FakeRequest("GET", "https://api.example/api/unknown", headers={}),
+            self.env,
+        )
+        self.assertEqual(unauthenticated.status, 401)
+
+        authenticated = await entry.route_request(
+            FakeRequest("GET", "https://api.example/api/unknown"),
+            self.env,
+        )
+        self.assertEqual(authenticated.status, 404)
+
+    async def test_unapproved_methods_on_public_paths_require_authentication(self):
+        requests = (
+            ("GET", "/api/auth/login"),
+            ("POST", "/"),
+            ("POST", "/api/health"),
+        )
+        for method, path in requests:
+            with self.subTest(method=method, path=path):
+                unauthenticated = await entry.route_request(
+                    FakeRequest(method, f"https://api.example{path}", headers={}),
+                    self.env,
+                )
+                self.assertEqual(unauthenticated.status, 401)
+
+                authenticated = await entry.route_request(
+                    FakeRequest(method, f"https://api.example{path}"),
+                    self.env,
+                )
+                self.assertEqual(authenticated.status, 405)
+
     async def test_malformed_bearer_token_is_unauthorized(self):
         response = await entry.route_request(
             FakeRequest(

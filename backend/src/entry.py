@@ -44,16 +44,18 @@ _SUPPLIER_ID_PATH_RE = re.compile(r"^/api/suppliers/([^/]+)$")
 _AUTH_LOGIN_PATH = "/api/auth/login"
 
 
-def _requires_authentication(path: str) -> bool:
+def _is_public_request(method: str, path: str) -> bool:
     return (
-        path == "/api/suppliers"
-        or path.startswith("/api/suppliers/")
-        or path in {
-            "/api/payments/verify",
-            "/api/payments",
-            "/api/dashboard/stats",
-        }
+        method == "OPTIONS"
+        or (method == "GET" and path in {"/", "/api/health"})
+        or (method == "POST" and path == _AUTH_LOGIN_PATH)
     )
+
+
+def _requires_authentication(method: str, path: str) -> bool:
+    if _is_public_request(method, path):
+        return False
+    return path.startswith("/api/") or path in {"/", "/api/health", _AUTH_LOGIN_PATH}
 
 
 async def _handle_auth_login(request: Any, env: Any, cors_origin: str):
@@ -110,6 +112,37 @@ async def route_request(request: Any, env: Any):
     if method == "OPTIONS":
         return options_response(cors_origin=cors_origin)
 
+    if _requires_authentication(method, path):
+        try:
+            token_secret = get_auth_token_secret(env)
+        except AuthConfigurationError:
+            return error_response(
+                "AUTH_CONFIGURATION_ERROR",
+                "Authentication service is not configured.",
+                status=503,
+                cors_origin=cors_origin,
+            )
+
+        headers = getattr(request, "headers", None)
+        authorization = ""
+        if headers is not None and hasattr(headers, "get"):
+            authorization = headers.get("Authorization") or headers.get("authorization") or ""
+        auth_parts = str(authorization).split()
+        if len(auth_parts) != 2 or auth_parts[0].lower() != "bearer":
+            return error_response(
+                "UNAUTHORIZED",
+                "Authentication required.",
+                status=401,
+                cors_origin=cors_origin,
+            )
+        if verify_auth_token(auth_parts[1], token_secret) is None:
+            return error_response(
+                "UNAUTHORIZED",
+                "Authentication required.",
+                status=401,
+                cors_origin=cors_origin,
+            )
+
     try:
         # Health / service metadata endpoint
         if path in {"/", "/api/health"}:
@@ -139,37 +172,6 @@ async def route_request(request: Any, env: Any):
                     cors_origin=cors_origin,
                 )
             return await _handle_auth_login(request, env, cors_origin)
-
-        if _requires_authentication(path):
-            try:
-                token_secret = get_auth_token_secret(env)
-            except AuthConfigurationError:
-                return error_response(
-                    "AUTH_CONFIGURATION_ERROR",
-                    "Authentication service is not configured.",
-                    status=503,
-                    cors_origin=cors_origin,
-                )
-
-            headers = getattr(request, "headers", None)
-            authorization = ""
-            if headers is not None and hasattr(headers, "get"):
-                authorization = headers.get("Authorization") or headers.get("authorization") or ""
-            auth_parts = str(authorization).split()
-            if len(auth_parts) != 2 or auth_parts[0].lower() != "bearer":
-                return error_response(
-                    "UNAUTHORIZED",
-                    "Authentication required.",
-                    status=401,
-                    cors_origin=cors_origin,
-                )
-            if verify_auth_token(auth_parts[1], token_secret) is None:
-                return error_response(
-                    "UNAUTHORIZED",
-                    "Authentication required.",
-                    status=401,
-                    cors_origin=cors_origin,
-                )
 
         # /api/suppliers
         if path == "/api/suppliers":
