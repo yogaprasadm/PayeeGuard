@@ -234,9 +234,12 @@ async def _invoke_ai_risk_engine(
             "recommendedAction": "",
         }
 
+    payment_request_for_ai = {
+        key: value for key, value in payment_request.items() if key != "paymentInstructions"
+    }
     sanitized_supplier, sanitized_payment = sanitize_for_ai(
         registered_supplier,
-        payment_request,
+        payment_request_for_ai,
     )
 
     try:
@@ -409,7 +412,7 @@ async def verify_payment_request(env: Any, payment_request: dict[str, Any]) -> d
         "submittedAccountNumberMasked": masked_account,
         "submittedAccountHash": account_hash,
         "submittedIfsc": payment_request["ifsc"],
-        "paymentInstructions": payment_request["paymentInstructions"],
+        "paymentInstructions": "",
         "status": assessment["status"],
         "riskScore": assessment["riskScore"],
         "flags": assessment["flags"],

@@ -268,6 +268,10 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_matching_payment_with_ai_ok_is_safe(self):
         captured = {}
+        sensitive_instructions = (
+            "Use account 9876-5432-1098; contact billing-private@example.test "
+            "or +1-202-555-0147."
+        )
 
         async def fake_analyze(registered_supplier, payment_request, deterministic_flags, env):
             captured["supplier"] = registered_supplier
@@ -291,7 +295,9 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
              ):
             result = await verification.verify_payment_request(
                 self.env,
-                validate_payment_verify_payload(_sample_payment_payload()),
+                validate_payment_verify_payload(
+                    _sample_payment_payload(paymentInstructions=sensitive_instructions)
+                ),
             )
 
         self.assertEqual(result["status"], "SAFE")
@@ -303,6 +309,11 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("123456789012", json.dumps(captured["supplier"]))
         self.assertNotIn("123456789012", json.dumps(captured["payment"]))
         self.assertNotIn("123456789012", json.dumps(self.saved_records[0]))
+        self.assertEqual(captured["payment"]["paymentInstructions"], "")
+        self.assertEqual(self.saved_records[0]["paymentInstructions"], "")
+        for sensitive_value in ("9876-5432-1098", "billing-private@example.test", "+1-202-555-0147"):
+            self.assertNotIn(sensitive_value, json.dumps(captured["payment"]))
+            self.assertNotIn(sensitive_value, json.dumps(self.saved_records[0]))
 
     async def test_account_mismatch_cannot_be_overridden_by_ai(self):
         async def spoofed_safe_ai(registered_supplier, payment_request, deterministic_flags, env):
@@ -1401,6 +1412,9 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fake_conn.closed)
 
     async def test_dashboard_stats_counts_all_classifications_and_ignores_filters(self):
+        sensitive_instructions = (
+            "Legacy: 9876-5432-1098, billing-private@example.test, +1-202-555-0147"
+        )
         fake_conn = FakeConnection(
             [],
             fetchone_queue=[
@@ -1417,7 +1431,9 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
                     "total_amount_flagged": Decimal("220000.00"),
                 },
             ],
-            fetchall_queue=[[self._sample_payment_row()]],
+            fetchall_queue=[[
+                self._sample_payment_row(payment_instructions=sensitive_instructions)
+            ]],
         )
 
         class FakePyMySQL:
@@ -1451,6 +1467,9 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["flaggedPaymentsCount"], 4)
         self.assertEqual(body["overallRiskSummary"]["level"], "HIGH_RISK")
         self.assertEqual(body["overallRiskSummary"]["requiresVerificationCount"], 6)
+        self.assertEqual(body["recentVerifications"][0]["paymentInstructions"], "")
+        for sensitive_value in ("9876-5432-1098", "billing-private@example.test", "+1-202-555-0147"):
+            self.assertNotIn(sensitive_value, res.body)
         self.assertNotIn("123456789012", res.body)
         self.assertNotIn("a" * 64, res.body)
         self.assertTrue(fake_conn.closed)
@@ -1469,7 +1488,15 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("test_password_never_exposed", res.body)
 
     async def test_payment_history_fields_and_sensitive_exclusion(self):
-        with patch("routes.payments.list_payments_page", new=AsyncMock(return_value=([self._sample_payment_row()], 1))):
+        sensitive_instructions = (
+            "Legacy: 9876-5432-1098, billing-private@example.test, +1-202-555-0147"
+        )
+        with patch(
+            "routes.payments.list_payments_page",
+            new=AsyncMock(
+                return_value=([self._sample_payment_row(payment_instructions=sensitive_instructions)], 1)
+            ),
+        ):
             res = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/payments"),
                 self.env,
@@ -1500,6 +1527,9 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertTrue(expected_fields.issubset(item.keys()))
         self.assertEqual(item["accountNumberMasked"], "********9012")
+        self.assertEqual(item["paymentInstructions"], "")
+        for sensitive_value in ("9876-5432-1098", "billing-private@example.test", "+1-202-555-0147"):
+            self.assertNotIn(sensitive_value, res.body)
         self.assertNotIn("submitted_account_hash", item)
         self.assertNotIn("submittedAccountHash", item)
         self.assertNotIn("a" * 64, res.body)

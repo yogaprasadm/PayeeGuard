@@ -163,7 +163,7 @@ def serialize_payment_public(row: dict[str, Any]) -> dict[str, Any]:
         "beneficiaryName": row["submitted_beneficiary_name"],
         "accountNumberMasked": row["submitted_account_number_masked"],
         "ifsc": row["submitted_ifsc"],
-        "paymentInstructions": row.get("payment_instructions") or "",
+        "paymentInstructions": "",
         "status": row["status"],
         "riskScore": int(row["risk_score"]),
         "flags": _decode_json_list(row.get("flags_json")),

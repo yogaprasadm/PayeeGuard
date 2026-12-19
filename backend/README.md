@@ -59,7 +59,7 @@ async def analyze_payment(
 - `registered_supplier` (`{}` if supplier is not found):
   - `id`, `name`, `beneficiaryName`, `accountNumberMasked`, `accountLast4`, `ifsc`, `bankName`, `isVerified`
 - `payment_request`:
-  - `supplierId`, `invoiceNumber`, `amount`, `currency`, `beneficiaryName`, `accountNumberMasked`, `accountLast4`, `ifsc`, `paymentInstructions`
+  - `supplierId`, `invoiceNumber`, `amount`, `currency`, `beneficiaryName`, `accountNumberMasked`, `accountLast4`, `ifsc`, `paymentInstructions` (always empty; raw instructions are not forwarded)
 - `deterministic_flags`: `list[str]` (e.g., `["Bank account number mismatch"]`)
 - `env`: Worker environment object (includes `env.AI` for Cloudflare Workers AI)
 
@@ -226,7 +226,7 @@ Compares submitted payment details against the registered trusted supplier recor
 | `beneficiaryName` | `string` | Yes | 2–255 chars |
 | `accountNumber` | `string` | Yes | 6–34 alphanumeric chars after stripping spaces/hyphens (must contain digits); never logged, stored raw, or returned unmasked |
 | `ifsc` | `string` | Yes | 11-character Indian IFSC format (`^[A-Z]{4}0[A-Z0-9]{6}$`), normalized to uppercase |
-| `paymentInstructions` | `string` | No | Up to 2000 chars; defaults to `""` |
+| `paymentInstructions` | `string` | No | Accepted up to 2000 chars for request compatibility, but intentionally not retained or forwarded to AI |
 
 **Example Request**
 
@@ -384,7 +384,7 @@ curl "http://localhost:8787/api/payments?status=SUSPICIOUS&supplierId=SUP001&lim
       "beneficiaryName": "ABC Suppliers",
       "accountNumberMasked": "********9012",
       "ifsc": "ABCD0001234",
-      "paymentInstructions": "Process invoice.",
+      "paymentInstructions": "",
       "status": "SUSPICIOUS",
       "riskScore": 78,
       "flags": ["Bank account number mismatch"],
@@ -416,7 +416,7 @@ curl "http://localhost:8787/api/payments?status=SUSPICIOUS&supplierId=SUP001&lim
   ```
 
 - **Status codes:** `200` OK, `400` Invalid pagination, status, or supplier ID filter, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
-- **Sensitive data protection:** Complete bank account numbers, `submitted_account_hash`, database credentials, internal SQL errors, and raw supplier contact details are **never** returned by `GET /api/payments` or `GET /api/dashboard/stats`.
+- **Sensitive data protection:** Complete bank account numbers, `submitted_account_hash`, database credentials, internal SQL errors, raw supplier contact details, and payment instructions are **never** returned by `GET /api/payments` or `GET /api/dashboard/stats`. Payment instructions are accepted for request compatibility, but intentionally not retained or forwarded to AI.
 
 ### Example Verification Request
 
