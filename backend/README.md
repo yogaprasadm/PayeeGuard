@@ -197,6 +197,7 @@ Apply [schema.sql](file:///c:/PayeeGuard%20AI%20Backend/backend/schema.sql) to y
     }
   ],
   "count": 1,
+  "total": 47,
   "limit": 50,
   "offset": 0
 }
@@ -397,11 +398,22 @@ curl "http://localhost:8787/api/payments?status=SUSPICIOUS&supplierId=SUP001&lim
     }
   ],
   "count": 1,
+  "total": 32,
   "limit": 50,
   "offset": 0,
   "riskScoreDisclaimer": "Application risk indicator (0-100), not a scientifically calibrated probability."
 }
 ```
+
+**Pagination Metadata (`GET /api/suppliers` and `GET /api/payments`):**
+- `count`: number of records returned on the **current page** (affected by `limit` and `offset`).
+- `total`: total number of records matching the current filters across **all pages** (independent of `limit` and `offset`). For `GET /api/payments`, active `status` and `supplierId` filters apply equally to both `payments` and `total`.
+- `limit` / `offset`: echo the validated page size (`1–100`, default `50`) and starting row offset (`>= 0`, default `0`).
+- Empty results return `count: 0` and `total: 0`.
+- Frontend total pages calculation:
+  ```js
+  const totalPages = Math.ceil(total / limit);
+  ```
 
 - **Status codes:** `200` OK, `400` Invalid pagination, status, or supplier ID filter, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
 - **Sensitive data protection:** Complete bank account numbers, `submitted_account_hash`, database credentials, internal SQL errors, and raw supplier contact details are **never** returned by `GET /api/payments` or `GET /api/dashboard/stats`.

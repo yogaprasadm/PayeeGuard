@@ -246,8 +246,13 @@ async def create_supplier(env: Any, supplier: dict[str, Any]) -> dict[str, Any]:
             _safe_close(conn)
 
 
-async def list_suppliers(env: Any, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-    """Retrieve paginated registered suppliers."""
+async def list_suppliers_page(
+    env: Any,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Retrieve a page of registered suppliers and the total supplier count in one connection."""
+    count_sql = "SELECT COUNT(*) AS total FROM suppliers"
     sql = """
         SELECT id, name, beneficiary_name, account_number, account_number_last4,
                ifsc, bank_name, verified_contact_email, verified_contact_phone,
@@ -260,13 +265,22 @@ async def list_suppliers(env: Any, limit: int = 50, offset: int = 0) -> list[dic
         conn = _connect(env)
         try:
             with conn.cursor() as cursor:
+                cursor.execute(count_sql)
+                total_row = cursor.fetchone() or {}
                 cursor.execute(sql, (int(limit), int(offset)))
-                return list(cursor.fetchall() or [])
+                rows = list(cursor.fetchall() or [])
+                return rows, int(total_row.get("total") or 0)
         except Exception as exc:
             safe_log("ERROR", "Failed to list suppliers", errorType=type(exc).__name__)
             raise DatabaseError("Unable to retrieve suppliers from database.") from exc
         finally:
             _safe_close(conn)
+
+
+async def list_suppliers(env: Any, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    """Retrieve paginated registered suppliers."""
+    rows, _ = await list_suppliers_page(env, limit=limit, offset=offset)
+    return rows
 
 
 async def get_supplier_by_id(env: Any, supplier_id: str) -> dict[str, Any] | None:
@@ -424,14 +438,11 @@ async def save_payment_verification(env: Any, record: dict[str, Any]) -> dict[st
             _safe_close(conn)
 
 
-async def list_payments(
-    env: Any,
-    limit: int = 50,
-    offset: int = 0,
+def _build_payment_filter_clause(
     status: str | None = None,
     supplier_id: str | None = None,
-) -> list[dict[str, Any]]:
-    """Retrieve payment verification history with optional status and supplier filters."""
+) -> tuple[str, list[Any]]:
+    """Build parameterized WHERE clause shared by payment list and COUNT queries."""
     where_clauses: list[str] = []
     params: list[Any] = []
 
@@ -443,6 +454,22 @@ async def list_payments(
         params.append(supplier_id)
 
     where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+    return where_sql, params
+
+
+async def list_payments_page(
+    env: Any,
+    limit: int = 50,
+    offset: int = 0,
+    status: str | None = None,
+    supplier_id: str | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """Retrieve a filtered page of payment verifications and the matching total count in one connection."""
+    where_sql, filter_params = _build_payment_filter_clause(
+        status=status,
+        supplier_id=supplier_id,
+    )
+    count_sql = f"SELECT COUNT(*) AS total FROM payment_verifications {where_sql}".strip()
     sql = f"""
         SELECT id, supplier_id, registered_supplier_id, invoice_number, amount, currency,
                submitted_beneficiary_name, submitted_account_number_masked,
@@ -455,19 +482,40 @@ async def list_payments(
         ORDER BY created_at DESC, id DESC
         LIMIT %s OFFSET %s
     """
-    params.extend([int(limit), int(offset)])
+    list_params = tuple(filter_params + [int(limit), int(offset)])
 
     async with _db_lock:
         conn = _connect(env)
         try:
             with conn.cursor() as cursor:
-                cursor.execute(sql, tuple(params))
-                return list(cursor.fetchall() or [])
+                cursor.execute(count_sql, tuple(filter_params))
+                total_row = cursor.fetchone() or {}
+                cursor.execute(sql, list_params)
+                rows = list(cursor.fetchall() or [])
+                return rows, int(total_row.get("total") or 0)
         except Exception as exc:
             safe_log("ERROR", "Failed to list payment verifications", errorType=type(exc).__name__)
             raise DatabaseError("Unable to retrieve payment history from database.") from exc
         finally:
             _safe_close(conn)
+
+
+async def list_payments(
+    env: Any,
+    limit: int = 50,
+    offset: int = 0,
+    status: str | None = None,
+    supplier_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Retrieve payment verification history with optional status and supplier filters."""
+    rows, _ = await list_payments_page(
+        env,
+        limit=limit,
+        offset=offset,
+        status=status,
+        supplier_id=supplier_id,
+    )
+    return rows
 
 
 async def get_dashboard_stats(env: Any) -> dict[str, Any]:

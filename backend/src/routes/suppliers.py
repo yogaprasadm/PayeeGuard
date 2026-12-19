@@ -8,7 +8,7 @@ from services.database import (
     DuplicateResourceError,
     create_supplier,
     get_supplier_by_id,
-    list_suppliers,
+    list_suppliers_page,
     serialize_supplier_public,
 )
 from utils.http import RequestParseError, error_response, json_response, read_json_body
@@ -48,7 +48,7 @@ async def handle_list_suppliers(query_params: dict[str, list[str]], env: Any, co
     """GET /api/suppliers - Retrieve all registered suppliers (account numbers masked)."""
     try:
         limit, offset = validate_pagination(query_params)
-        rows = await list_suppliers(env, limit=limit, offset=offset)
+        rows, total = await list_suppliers_page(env, limit=limit, offset=offset)
     except ValidationError as exc:
         return error_response(
             "VALIDATION_ERROR",
@@ -63,6 +63,7 @@ async def handle_list_suppliers(query_params: dict[str, list[str]], env: Any, co
         {
             "suppliers": suppliers,
             "count": len(suppliers),
+            "total": total,
             "limit": limit,
             "offset": offset,
         },

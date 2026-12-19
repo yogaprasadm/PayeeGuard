@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from services.database import list_payments, serialize_payment_public
+from services.database import list_payments_page, serialize_payment_public
 from services.verification import RISK_SCORE_DISCLAIMER, verify_payment_request
 from utils.http import RequestParseError, error_response, json_response, read_json_body
 from utils.validation import (
@@ -44,7 +44,7 @@ async def handle_list_payments(query_params: dict[str, list[str]], env: Any, cor
         status_filter = validate_status_filter(raw_status)
         raw_supplier_id = query_params.get("supplierId", [None])[0]
         supplier_filter = validate_supplier_id(raw_supplier_id) if raw_supplier_id else None
-        rows = await list_payments(
+        rows, total = await list_payments_page(
             env,
             limit=limit,
             offset=offset,
@@ -65,6 +65,7 @@ async def handle_list_payments(query_params: dict[str, list[str]], env: Any, cor
         {
             "payments": payments,
             "count": len(payments),
+            "total": total,
             "limit": limit,
             "offset": offset,
             "riskScoreDisclaimer": RISK_SCORE_DISCLAIMER,

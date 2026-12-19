@@ -503,13 +503,15 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(dup.status, 409)
 
-        with patch("routes.suppliers.list_suppliers", new=AsyncMock(return_value=[row])):
+        with patch("routes.suppliers.list_suppliers_page", new=AsyncMock(return_value=([row], 1))):
             listed = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/suppliers?limit=10&offset=0"),
                 self.env,
             )
         self.assertEqual(listed.status, 200)
-        self.assertEqual(json.loads(listed.body)["count"], 1)
+        listed_body = json.loads(listed.body)
+        self.assertEqual(listed_body["count"], 1)
+        self.assertEqual(listed_body["total"], 1)
         self.assertNotIn("123456789012", listed.body)
 
         with patch("routes.suppliers.get_supplier_by_id", new=AsyncMock(return_value=None)):
@@ -549,13 +551,16 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual(json.loads(res.body)["status"], "SUSPICIOUS")
 
-        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])):
+        with patch("routes.payments.list_payments_page", new=AsyncMock(return_value=([], 0))):
             history = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/payments?status=SUSPICIOUS&supplierId=SUP001"),
                 self.env,
             )
         self.assertEqual(history.status, 200)
-        self.assertEqual(json.loads(history.body)["payments"], [])
+        history_body = json.loads(history.body)
+        self.assertEqual(history_body["payments"], [])
+        self.assertEqual(history_body["count"], 0)
+        self.assertEqual(history_body["total"], 0)
 
     async def test_dashboard_stats_and_missing_hyperdrive(self):
         fake_stats = {
@@ -861,7 +866,7 @@ class DatabaseParameterizedQueryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_list_payments_filters_are_parameterized(self):
         executed: list[tuple[str, tuple]] = []
-        conn = FakeConnection(executed, fetchall_queue=[[]])
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 3}], fetchall_queue=[[]])
 
         class FakePyMySQL:
             class cursors:
@@ -876,7 +881,7 @@ class DatabaseParameterizedQueryTests(unittest.IsolatedAsyncioTestCase):
                 return conn
 
         with patch.object(database, "pymysql", FakePyMySQL):
-            rows = await database.list_payments(
+            rows, total = await database.list_payments_page(
                 FakeEnv(),
                 limit=10,
                 offset=5,
@@ -885,10 +890,15 @@ class DatabaseParameterizedQueryTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(rows, [])
-        sql, params = executed[0]
-        self.assertIn("WHERE status = %s AND supplier_id = %s", sql)
-        self.assertNotIn("OR '1'='1", sql)
-        self.assertEqual(params, ("SUSPICIOUS", "SUP001' OR '1'='1", 10, 5))
+        self.assertEqual(total, 3)
+        count_sql, count_params = executed[0]
+        list_sql, list_params = executed[1]
+        self.assertIn("SELECT COUNT(*) AS total FROM payment_verifications WHERE status = %s AND supplier_id = %s", count_sql)
+        self.assertNotIn("OR '1'='1", count_sql)
+        self.assertEqual(count_params, ("SUSPICIOUS", "SUP001' OR '1'='1"))
+        self.assertIn("WHERE status = %s AND supplier_id = %s", list_sql)
+        self.assertNotIn("OR '1'='1", list_sql)
+        self.assertEqual(list_params, ("SUSPICIOUS", "SUP001' OR '1'='1", 10, 5))
         self.assertTrue(conn.closed)
 
 
@@ -1012,7 +1022,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_list_suppliers_defaults_and_pagination_validation(self):
         rows = [_sample_supplier_row(), _sample_supplier_row(id="SUP002", account_number="987654321098", account_number_last4="1098")]
-        with patch("routes.suppliers.list_suppliers", new=AsyncMock(return_value=rows)) as mock_list:
+        with patch("routes.suppliers.list_suppliers_page", new=AsyncMock(return_value=(rows, 2))) as mock_list:
             res = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/suppliers"),
                 self.env,
@@ -1022,16 +1032,18 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["limit"], 50)
         self.assertEqual(body["offset"], 0)
         self.assertEqual(body["count"], 2)
+        self.assertEqual(body["total"], 2)
         self.assertNotIn("123456789012", res.body)
         self.assertNotIn("987654321098", res.body)
         mock_list.assert_awaited_once_with(self.env, limit=50, offset=0)
 
-        with patch("routes.suppliers.list_suppliers", new=AsyncMock(return_value=[])) as mock_max:
+        with patch("routes.suppliers.list_suppliers_page", new=AsyncMock(return_value=([], 0))) as mock_max:
             res_max = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/suppliers?limit=100&offset=20"),
                 self.env,
             )
         self.assertEqual(res_max.status, 200)
+        self.assertEqual(json.loads(res_max.body)["total"], 0)
         mock_max.assert_awaited_once_with(self.env, limit=100, offset=20)
 
         for query in ("limit=0", "limit=101", "limit=-1", "limit=abc", "offset=-1", "offset=xyz"):
@@ -1457,7 +1469,7 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("test_password_never_exposed", res.body)
 
     async def test_payment_history_fields_and_sensitive_exclusion(self):
-        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[self._sample_payment_row()])):
+        with patch("routes.payments.list_payments_page", new=AsyncMock(return_value=([self._sample_payment_row()], 1))):
             res = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/payments"),
                 self.env,
@@ -1468,6 +1480,7 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["limit"], 50)
         self.assertEqual(body["offset"], 0)
         self.assertEqual(body["count"], 1)
+        self.assertEqual(body["total"], 1)
         self.assertIn("riskScoreDisclaimer", body)
 
         item = body["payments"][0]
@@ -1493,31 +1506,35 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("123456789012", res.body)
 
     async def test_payment_history_empty_and_pagination_and_filters(self):
-        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])) as mock_empty:
+        with patch("routes.payments.list_payments_page", new=AsyncMock(return_value=([], 0))) as mock_empty:
             empty_res = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/payments"),
                 self.env,
             )
         self.assertEqual(empty_res.status, 200)
-        self.assertEqual(json.loads(empty_res.body)["payments"], [])
-        self.assertEqual(json.loads(empty_res.body)["count"], 0)
+        empty_body = json.loads(empty_res.body)
+        self.assertEqual(empty_body["payments"], [])
+        self.assertEqual(empty_body["count"], 0)
+        self.assertEqual(empty_body["total"], 0)
         mock_empty.assert_awaited_once_with(self.env, limit=50, offset=0, status=None, supplier_id=None)
 
-        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])) as mock_max:
+        with patch("routes.payments.list_payments_page", new=AsyncMock(return_value=([], 0))) as mock_max:
             max_res = await entry.route_request(
                 FakeRequest("GET", "https://api.example/api/payments?limit=100&offset=10"),
                 self.env,
             )
         self.assertEqual(max_res.status, 200)
+        self.assertEqual(json.loads(max_res.body)["total"], 0)
         mock_max.assert_awaited_once_with(self.env, limit=100, offset=10, status=None, supplier_id=None)
 
         for status_val in ("SAFE", "SUSPICIOUS", "HIGH_RISK", "PENDING_VERIFICATION"):
-            with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])) as mock_status:
+            with patch("routes.payments.list_payments_page", new=AsyncMock(return_value=([], 4))) as mock_status:
                 status_res = await entry.route_request(
                     FakeRequest("GET", f"https://api.example/api/payments?status={status_val}&supplierId=SUP001"),
                     self.env,
                 )
             self.assertEqual(status_res.status, 200)
+            self.assertEqual(json.loads(status_res.body)["total"], 4)
             mock_status.assert_awaited_once_with(
                 self.env,
                 limit=50,
@@ -1543,7 +1560,7 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_payment_history_database_errors_are_sanitized(self):
         with patch(
-            "routes.payments.list_payments",
+            "routes.payments.list_payments_page",
             new=AsyncMock(side_effect=database.DatabaseError("Unable to retrieve payment history from database.")),
         ):
             res_500 = await entry.route_request(
@@ -1554,7 +1571,7 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(res_500.body)["error"]["code"], "DATABASE_ERROR")
 
         with patch(
-            "routes.payments.list_payments",
+            "routes.payments.list_payments_page",
             new=AsyncMock(side_effect=database.DatabaseConfigError("HYPERDRIVE binding is not configured.")),
         ):
             res_503 = await entry.route_request(
@@ -1563,6 +1580,189 @@ class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(res_503.status, 503)
         self.assertEqual(json.loads(res_503.body)["error"]["code"], "DATABASE_CONFIG_ERROR")
+
+
+class PaginationTotalCountTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.env = FakeEnv()
+
+    def _make_fake_pymysql(self, conn):
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                class IntegrityError(Exception):
+                    pass
+
+            @staticmethod
+            def connect(**kwargs):
+                return conn
+
+        return FakePyMySQL
+
+    def _sample_payment_row(self, payment_id: str = "PAY-PG001"):
+        return {
+            "id": payment_id,
+            "supplier_id": "SUP001",
+            "registered_supplier_id": "SUP001",
+            "invoice_number": "INV-2026-301",
+            "amount": Decimal("12000.00"),
+            "currency": "INR",
+            "submitted_beneficiary_name": "ABC Suppliers",
+            "submitted_account_number_masked": "********9012",
+            "submitted_ifsc": "ABCD0001234",
+            "payment_instructions": "",
+            "status": "SUSPICIOUS",
+            "risk_score": 78,
+            "flags_json": json.dumps(["Bank account number mismatch"]),
+            "contextual_indicators_json": json.dumps([]),
+            "ai_explanation": "Mismatch.",
+            "recommendation": verification.HOLD_AND_VERIFY_RECOMMENDATION,
+            "requires_verification": 1,
+            "ai_module_status": "ok",
+            "verification_note": verification.AUTHENTICITY_NOTE,
+            "created_at": datetime(2026, 12, 19, 6, 30, 0, tzinfo=timezone.utc),
+        }
+
+    async def test_supplier_total_greater_than_page_count_with_offset(self):
+        executed: list[tuple[str, tuple]] = []
+        page_rows = [_sample_supplier_row(id="SUP011"), _sample_supplier_row(id="SUP012")]
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 47}], fetchall_queue=[page_rows])
+
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn)):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/suppliers?limit=2&offset=10"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(set(body.keys()), {"suppliers", "count", "total", "limit", "offset"})
+        self.assertEqual(body["count"], 2)
+        self.assertEqual(body["total"], 47)
+        self.assertEqual(body["limit"], 2)
+        self.assertEqual(body["offset"], 10)
+        self.assertEqual(executed[0][0], "SELECT COUNT(*) AS total FROM suppliers")
+        self.assertEqual(executed[1][1], (2, 10))
+        self.assertTrue(conn.closed)
+
+    async def test_supplier_empty_result_returns_zero_count_and_total(self):
+        executed: list[tuple[str, tuple]] = []
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 0}], fetchall_queue=[[]])
+
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn)):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/suppliers"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["suppliers"], [])
+        self.assertEqual(body["count"], 0)
+        self.assertEqual(body["total"], 0)
+        self.assertTrue(conn.closed)
+
+    async def test_payment_total_without_filters_and_greater_than_page_count(self):
+        executed: list[tuple[str, tuple]] = []
+        page_rows = [self._sample_payment_row("PAY-1"), self._sample_payment_row("PAY-2")]
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 32}], fetchall_queue=[page_rows])
+
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn)):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments?limit=2&offset=4"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(
+            set(body.keys()),
+            {"payments", "count", "total", "limit", "offset", "riskScoreDisclaimer"},
+        )
+        self.assertEqual(body["count"], 2)
+        self.assertEqual(body["total"], 32)
+        self.assertEqual(body["limit"], 2)
+        self.assertEqual(body["offset"], 4)
+        self.assertEqual(executed[0][0], "SELECT COUNT(*) AS total FROM payment_verifications")
+        self.assertEqual(executed[0][1], ())
+        self.assertEqual(executed[1][1], (2, 4))
+        self.assertTrue(conn.closed)
+
+    async def test_payment_total_with_status_filter_only(self):
+        executed: list[tuple[str, tuple]] = []
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 14}], fetchall_queue=[[self._sample_payment_row()]])
+
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn)):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments?status=HIGH_RISK&limit=1"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["total"], 14)
+        self.assertEqual(executed[0][1], ("HIGH_RISK",))
+        self.assertEqual(executed[1][1], ("HIGH_RISK", 1, 0))
+        self.assertIn("WHERE status = %s", executed[0][0])
+        self.assertIn("WHERE status = %s", executed[1][0])
+        self.assertTrue(conn.closed)
+
+    async def test_payment_total_with_supplier_filter_only(self):
+        executed: list[tuple[str, tuple]] = []
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 9}], fetchall_queue=[[self._sample_payment_row()]])
+
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn)):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments?supplierId=SUP001&limit=1"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["total"], 9)
+        self.assertEqual(executed[0][1], ("SUP001",))
+        self.assertEqual(executed[1][1], ("SUP001", 1, 0))
+        self.assertIn("WHERE supplier_id = %s", executed[0][0])
+        self.assertIn("WHERE supplier_id = %s", executed[1][0])
+        self.assertTrue(conn.closed)
+
+    async def test_payment_total_with_both_status_and_supplier_filters_and_empty_result(self):
+        executed: list[tuple[str, tuple]] = []
+        conn = FakeConnection(executed, fetchone_queue=[{"total": 0}], fetchall_queue=[[]])
+
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn)):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments?status=SUSPICIOUS&supplierId=SUP001&limit=10&offset=0"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["payments"], [])
+        self.assertEqual(body["count"], 0)
+        self.assertEqual(body["total"], 0)
+        self.assertIn("WHERE status = %s AND supplier_id = %s", executed[0][0])
+        self.assertEqual(executed[0][1], ("SUSPICIOUS", "SUP001"))
+        self.assertIn("WHERE status = %s AND supplier_id = %s", executed[1][0])
+        self.assertEqual(executed[1][1], ("SUSPICIOUS", "SUP001", 10, 0))
+        self.assertTrue(conn.closed)
+
+    async def test_list_suppliers_and_list_payments_wrappers_preserve_list_return_type(self):
+        conn_sup = FakeConnection([], fetchone_queue=[{"total": 5}], fetchall_queue=[[_sample_supplier_row()]])
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn_sup)):
+            sup_rows = await database.list_suppliers(self.env, limit=1, offset=0)
+        self.assertIsInstance(sup_rows, list)
+        self.assertEqual(len(sup_rows), 1)
+
+        conn_pay = FakeConnection([], fetchone_queue=[{"total": 5}], fetchall_queue=[[self._sample_payment_row()]])
+        with patch.object(database, "pymysql", self._make_fake_pymysql(conn_pay)):
+            pay_rows = await database.list_payments(self.env, limit=1, offset=0, status="SUSPICIOUS")
+        self.assertIsInstance(pay_rows, list)
+        self.assertEqual(len(pay_rows), 1)
 
 
 if __name__ == "__main__":
