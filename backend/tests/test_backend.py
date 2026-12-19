@@ -1304,5 +1304,266 @@ class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(res_503.body)["error"]["code"], "DATABASE_CONFIG_ERROR")
 
 
+class DashboardAndPaymentHistoryApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.env = FakeEnv()
+
+    def _sample_payment_row(self, **overrides):
+        row = {
+            "id": "PAY-HIST001",
+            "supplier_id": "SUP001",
+            "registered_supplier_id": "SUP001",
+            "invoice_number": "INV-2026-201",
+            "amount": Decimal("45000.00"),
+            "currency": "INR",
+            "submitted_beneficiary_name": "ABC Suppliers",
+            "submitted_account_number_masked": "********9012",
+            "submitted_account_hash": "a" * 64,
+            "account_number": "123456789012",
+            "submitted_ifsc": "ABCD0001234",
+            "payment_instructions": "Process invoice.",
+            "status": "SUSPICIOUS",
+            "risk_score": 78,
+            "flags_json": json.dumps(["Bank account number mismatch"]),
+            "contextual_indicators_json": json.dumps(["Urgent wording"]),
+            "ai_explanation": "Mismatch detected.",
+            "recommendation": verification.HOLD_AND_VERIFY_RECOMMENDATION,
+            "requires_verification": 1,
+            "ai_module_status": "ok",
+            "verification_note": verification.AUTHENTICITY_NOTE,
+            "created_at": datetime(2026, 12, 19, 6, 0, 0, tzinfo=timezone.utc),
+        }
+        row.update(overrides)
+        return row
+
+    async def test_dashboard_stats_empty_database(self):
+        fake_conn = FakeConnection(
+            [],
+            fetchone_queue=[
+                {"total_suppliers": 0, "verified_suppliers": 0, "unverified_suppliers": 0},
+                {
+                    "total_verifications": 0,
+                    "safe_count": 0,
+                    "suspicious_count": 0,
+                    "high_risk_count": 0,
+                    "pending_status_count": 0,
+                    "pending_verification_count": 0,
+                    "average_risk_score": Decimal("0"),
+                    "total_amount_checked": Decimal("0"),
+                    "total_amount_flagged": Decimal("0"),
+                },
+            ],
+            fetchall_queue=[[]],
+        )
+
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                class IntegrityError(Exception):
+                    pass
+
+            @staticmethod
+            def connect(**kwargs):
+                return fake_conn
+
+        with patch.object(database, "pymysql", FakePyMySQL):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/dashboard/stats"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["totalSuppliers"], 0)
+        self.assertEqual(body["verifiedSuppliers"], 0)
+        self.assertEqual(body["unverifiedSuppliers"], 0)
+        self.assertEqual(body["totalVerifications"], 0)
+        self.assertEqual(
+            body["statusBreakdown"],
+            {"SAFE": 0, "SUSPICIOUS": 0, "HIGH_RISK": 0, "PENDING_VERIFICATION": 0},
+        )
+        self.assertEqual(body["overallRiskSummary"]["level"], "NO_DATA")
+        self.assertEqual(body["recentVerifications"], [])
+        self.assertTrue(fake_conn.closed)
+
+    async def test_dashboard_stats_counts_all_classifications_and_ignores_filters(self):
+        fake_conn = FakeConnection(
+            [],
+            fetchone_queue=[
+                {"total_suppliers": 5, "verified_suppliers": 4, "unverified_suppliers": 1},
+                {
+                    "total_verifications": 10,
+                    "safe_count": 4,
+                    "suspicious_count": 3,
+                    "high_risk_count": 1,
+                    "pending_status_count": 2,
+                    "pending_verification_count": 6,
+                    "average_risk_score": Decimal("46.5"),
+                    "total_amount_checked": Decimal("500000.00"),
+                    "total_amount_flagged": Decimal("220000.00"),
+                },
+            ],
+            fetchall_queue=[[self._sample_payment_row()]],
+        )
+
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                class IntegrityError(Exception):
+                    pass
+
+            @staticmethod
+            def connect(**kwargs):
+                return fake_conn
+
+        with patch.object(database, "pymysql", FakePyMySQL):
+            res = await entry.route_request(
+                FakeRequest(
+                    "GET",
+                    "https://api.example/api/dashboard/stats?limit=1&offset=99&status=SAFE",
+                ),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["totalSuppliers"], 5)
+        self.assertEqual(body["verifiedSuppliers"], 4)
+        self.assertEqual(body["unverifiedSuppliers"], 1)
+        self.assertEqual(body["totalVerifications"], 10)
+        self.assertEqual(sum(body["statusBreakdown"].values()), 10)
+        self.assertEqual(body["flaggedPaymentsCount"], 4)
+        self.assertEqual(body["overallRiskSummary"]["level"], "HIGH_RISK")
+        self.assertEqual(body["overallRiskSummary"]["requiresVerificationCount"], 6)
+        self.assertNotIn("123456789012", res.body)
+        self.assertNotIn("a" * 64, res.body)
+        self.assertTrue(fake_conn.closed)
+
+    async def test_dashboard_stats_database_error_is_sanitized(self):
+        with patch(
+            "routes.dashboard.get_dashboard_stats",
+            new=AsyncMock(side_effect=database.DatabaseError("Unable to compute dashboard statistics.")),
+        ):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/dashboard/stats"),
+                self.env,
+            )
+        self.assertEqual(res.status, 500)
+        self.assertEqual(json.loads(res.body)["error"]["code"], "DATABASE_ERROR")
+        self.assertNotIn("test_password_never_exposed", res.body)
+
+    async def test_payment_history_fields_and_sensitive_exclusion(self):
+        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[self._sample_payment_row()])):
+            res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments"),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["limit"], 50)
+        self.assertEqual(body["offset"], 0)
+        self.assertEqual(body["count"], 1)
+        self.assertIn("riskScoreDisclaimer", body)
+
+        item = body["payments"][0]
+        expected_fields = {
+            "verificationId",
+            "supplierId",
+            "invoiceNumber",
+            "amount",
+            "currency",
+            "status",
+            "riskScore",
+            "flags",
+            "recommendation",
+            "requiresVerification",
+            "aiModuleStatus",
+            "createdAt",
+        }
+        self.assertTrue(expected_fields.issubset(item.keys()))
+        self.assertEqual(item["accountNumberMasked"], "********9012")
+        self.assertNotIn("submitted_account_hash", item)
+        self.assertNotIn("submittedAccountHash", item)
+        self.assertNotIn("a" * 64, res.body)
+        self.assertNotIn("123456789012", res.body)
+
+    async def test_payment_history_empty_and_pagination_and_filters(self):
+        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])) as mock_empty:
+            empty_res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments"),
+                self.env,
+            )
+        self.assertEqual(empty_res.status, 200)
+        self.assertEqual(json.loads(empty_res.body)["payments"], [])
+        self.assertEqual(json.loads(empty_res.body)["count"], 0)
+        mock_empty.assert_awaited_once_with(self.env, limit=50, offset=0, status=None, supplier_id=None)
+
+        with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])) as mock_max:
+            max_res = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments?limit=100&offset=10"),
+                self.env,
+            )
+        self.assertEqual(max_res.status, 200)
+        mock_max.assert_awaited_once_with(self.env, limit=100, offset=10, status=None, supplier_id=None)
+
+        for status_val in ("SAFE", "SUSPICIOUS", "HIGH_RISK", "PENDING_VERIFICATION"):
+            with patch("routes.payments.list_payments", new=AsyncMock(return_value=[])) as mock_status:
+                status_res = await entry.route_request(
+                    FakeRequest("GET", f"https://api.example/api/payments?status={status_val}&supplierId=SUP001"),
+                    self.env,
+                )
+            self.assertEqual(status_res.status, 200)
+            mock_status.assert_awaited_once_with(
+                self.env,
+                limit=50,
+                offset=0,
+                status=status_val,
+                supplier_id="SUP001",
+            )
+
+        for bad_query in (
+            "limit=0",
+            "limit=101",
+            "limit=-5",
+            "limit=abc",
+            "offset=-1",
+            "status=APPROVED",
+            "supplierId=BAD%20ID!",
+        ):
+            bad_res = await entry.route_request(
+                FakeRequest("GET", f"https://api.example/api/payments?{bad_query}"),
+                self.env,
+            )
+            self.assertEqual(bad_res.status, 400, f"Expected 400 for query '{bad_query}'")
+
+    async def test_payment_history_database_errors_are_sanitized(self):
+        with patch(
+            "routes.payments.list_payments",
+            new=AsyncMock(side_effect=database.DatabaseError("Unable to retrieve payment history from database.")),
+        ):
+            res_500 = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments"),
+                self.env,
+            )
+        self.assertEqual(res_500.status, 500)
+        self.assertEqual(json.loads(res_500.body)["error"]["code"], "DATABASE_ERROR")
+
+        with patch(
+            "routes.payments.list_payments",
+            new=AsyncMock(side_effect=database.DatabaseConfigError("HYPERDRIVE binding is not configured.")),
+        ):
+            res_503 = await entry.route_request(
+                FakeRequest("GET", "https://api.example/api/payments"),
+                FakeEnv(with_hyperdrive=False),
+            )
+        self.assertEqual(res_503.status, 503)
+        self.assertEqual(json.loads(res_503.body)["error"]["code"], "DATABASE_CONFIG_ERROR")
+
+
 if __name__ == "__main__":
     unittest.main()

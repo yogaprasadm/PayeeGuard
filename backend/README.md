@@ -308,6 +308,104 @@ Compares submitted payment details against the registered trusted supplier recor
 - Matching bank details alone never prove an invoice is authentic, and PayeeGuard AI never executes real payments.
 - When bank details change, always verify independently through a **previously trusted contact channel** (never via contact info in the incoming invoice/email).
 
+### Dashboard & Payment History APIs
+
+#### `GET /api/dashboard/stats` — Dashboard Statistics
+
+Returns global aggregated metrics computed from actual MySQL records in a single database connection. Query parameters (such as pagination or status filters) do not affect global dashboard totals.
+
+**Example Request**
+
+```bash
+curl "http://localhost:8787/api/dashboard/stats"
+```
+
+**Example Response (`200 OK`)**
+
+```json
+{
+  "totalSuppliers": 5,
+  "verifiedSuppliers": 4,
+  "unverifiedSuppliers": 1,
+  "totalVerifications": 10,
+  "statusBreakdown": {
+    "SAFE": 4,
+    "SUSPICIOUS": 3,
+    "HIGH_RISK": 1,
+    "PENDING_VERIFICATION": 2
+  },
+  "pendingVerificationCount": 6,
+  "flaggedPaymentsCount": 4,
+  "averageRiskScore": 46.5,
+  "totalAmountChecked": 500000.0,
+  "totalAmountFlagged": 220000.0,
+  "overallRiskSummary": {
+    "level": "HIGH_RISK",
+    "averageRiskScore": 46.5,
+    "flaggedPaymentsCount": 4,
+    "requiresVerificationCount": 6
+  },
+  "recentVerifications": [],
+  "riskScoreDisclaimer": "Application risk indicator (0-100), not a scientifically calibrated probability."
+}
+```
+
+- `overallRiskSummary.level` is one of `NO_DATA` (when `totalVerifications == 0`), `SAFE`, `PENDING_VERIFICATION`, `SUSPICIOUS`, or `HIGH_RISK`.
+- **Status codes:** `200` OK, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
+
+#### `GET /api/payments` — Payment Verification History
+
+| Query Param | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `limit` | `integer` | `50` | `1` to `100` |
+| `offset` | `integer` | `0` | `>= 0` |
+| `status` | `string` | *(none)* | `SAFE`, `SUSPICIOUS`, `HIGH_RISK`, or `PENDING_VERIFICATION` |
+| `supplierId` | `string` | *(none)* | `[A-Za-z0-9_-]{2,64}` |
+
+**Example Request**
+
+```bash
+curl "http://localhost:8787/api/payments?status=SUSPICIOUS&supplierId=SUP001&limit=50&offset=0"
+```
+
+**Example Response (`200 OK`)**
+
+```json
+{
+  "payments": [
+    {
+      "verificationId": "PAY-HIST001",
+      "supplierId": "SUP001",
+      "registeredSupplierId": "SUP001",
+      "invoiceNumber": "INV-2026-201",
+      "amount": 45000.0,
+      "currency": "INR",
+      "beneficiaryName": "ABC Suppliers",
+      "accountNumberMasked": "********9012",
+      "ifsc": "ABCD0001234",
+      "paymentInstructions": "Process invoice.",
+      "status": "SUSPICIOUS",
+      "riskScore": 78,
+      "flags": ["Bank account number mismatch"],
+      "contextualRiskIndicators": ["Urgent wording"],
+      "aiExplanation": "Mismatch detected.",
+      "recommendation": "Hold payment and independently verify the supplier details through a previously trusted contact channel.",
+      "requiresVerification": true,
+      "aiModuleStatus": "ok",
+      "verificationNote": "Matching bank details do not prove that an invoice is authentic. PayeeGuard AI never executes payments.",
+      "createdAt": "2026-12-19T06:00:00+00:00"
+    }
+  ],
+  "count": 1,
+  "limit": 50,
+  "offset": 0,
+  "riskScoreDisclaimer": "Application risk indicator (0-100), not a scientifically calibrated probability."
+}
+```
+
+- **Status codes:** `200` OK, `400` Invalid pagination, status, or supplier ID filter, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
+- **Sensitive data protection:** Complete bank account numbers, `submitted_account_hash`, database credentials, internal SQL errors, and raw supplier contact details are **never** returned by `GET /api/payments` or `GET /api/dashboard/stats`.
+
 ### Example Verification Request
 
 `POST /api/payments/verify`

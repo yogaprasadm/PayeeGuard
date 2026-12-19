@@ -475,7 +475,8 @@ async def get_dashboard_stats(env: Any) -> dict[str, Any]:
     supplier_sql = """
         SELECT
             COUNT(*) AS total_suppliers,
-            COALESCE(SUM(CASE WHEN is_verified = 1 THEN 1 ELSE 0 END), 0) AS verified_suppliers
+            COALESCE(SUM(CASE WHEN is_verified = 1 THEN 1 ELSE 0 END), 0) AS verified_suppliers,
+            COALESCE(SUM(CASE WHEN is_verified = 0 THEN 1 ELSE 0 END), 0) AS unverified_suppliers
         FROM suppliers
     """
     payment_sql = """
@@ -519,22 +520,50 @@ async def get_dashboard_stats(env: Any) -> dict[str, Any]:
         finally:
             _safe_close(conn)
 
+    total_suppliers = int(sup.get("total_suppliers") or 0)
+    verified_suppliers = int(sup.get("verified_suppliers") or 0)
+    unverified_suppliers = int(sup.get("unverified_suppliers") or 0)
+    total_verifications = int(pay.get("total_verifications") or 0)
+    safe_count = int(pay.get("safe_count") or 0)
     suspicious = int(pay.get("suspicious_count") or 0)
     high_risk = int(pay.get("high_risk_count") or 0)
+    pending_status = int(pay.get("pending_status_count") or 0)
+    pending_verification_count = int(pay.get("pending_verification_count") or 0)
+    average_risk_score = round(float(pay.get("average_risk_score") or 0.0), 1)
+    flagged_payments_count = suspicious + high_risk
+
+    if total_verifications == 0:
+        overall_risk_level = "NO_DATA"
+    elif high_risk > 0:
+        overall_risk_level = "HIGH_RISK"
+    elif suspicious > 0:
+        overall_risk_level = "SUSPICIOUS"
+    elif pending_status > 0:
+        overall_risk_level = "PENDING_VERIFICATION"
+    else:
+        overall_risk_level = "SAFE"
+
     return {
-        "totalSuppliers": int(sup.get("total_suppliers") or 0),
-        "verifiedSuppliers": int(sup.get("verified_suppliers") or 0),
-        "totalVerifications": int(pay.get("total_verifications") or 0),
+        "totalSuppliers": total_suppliers,
+        "verifiedSuppliers": verified_suppliers,
+        "unverifiedSuppliers": unverified_suppliers,
+        "totalVerifications": total_verifications,
         "statusBreakdown": {
-            "SAFE": int(pay.get("safe_count") or 0),
+            "SAFE": safe_count,
             "SUSPICIOUS": suspicious,
             "HIGH_RISK": high_risk,
-            "PENDING_VERIFICATION": int(pay.get("pending_status_count") or 0),
+            "PENDING_VERIFICATION": pending_status,
         },
-        "pendingVerificationCount": int(pay.get("pending_verification_count") or 0),
-        "flaggedPaymentsCount": suspicious + high_risk,
-        "averageRiskScore": round(float(pay.get("average_risk_score") or 0.0), 1),
+        "pendingVerificationCount": pending_verification_count,
+        "flaggedPaymentsCount": flagged_payments_count,
+        "averageRiskScore": average_risk_score,
         "totalAmountChecked": round(float(pay.get("total_amount_checked") or 0.0), 2),
         "totalAmountFlagged": round(float(pay.get("total_amount_flagged") or 0.0), 2),
+        "overallRiskSummary": {
+            "level": overall_risk_level,
+            "averageRiskScore": average_risk_score,
+            "flaggedPaymentsCount": flagged_payments_count,
+            "requiresVerificationCount": pending_verification_count,
+        },
         "recentVerifications": [serialize_payment_public(row) for row in recent_rows],
     }
