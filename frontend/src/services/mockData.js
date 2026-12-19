@@ -1,0 +1,185 @@
+export const INITIAL_SUPPLIERS = [
+  {
+    id: 'SUP001',
+    supplierName: 'ABC Industrial Suppliers',
+    beneficiaryName: 'ABC Suppliers',
+    accountNumber: '123456789012',
+    ifsc: 'HDFC0001234',
+    email: 'accounts@abcsuppliers.in',
+    contactNumber: '+91 98401 22341',
+    status: 'VERIFIED',
+    createdAt: '2026-11-12T09:30:00.000Z',
+  },
+  {
+    id: 'SUP002',
+    supplierName: 'Apex Cloud Technologies Pvt Ltd',
+    beneficiaryName: 'Apex Cloud Technologies',
+    accountNumber: '50200048192011',
+    ifsc: 'ICIC0000412',
+    email: 'billing@apexcloudtech.com',
+    contactNumber: '+91 98204 77812',
+    status: 'VERIFIED',
+    createdAt: '2026-11-18T11:15:00.000Z',
+  },
+  {
+    id: 'SUP003',
+    supplierName: 'Meridian Logistics Solutions',
+    beneficiaryName: 'Meridian Logistics LLP',
+    accountNumber: '38910045012987',
+    ifsc: 'SBIN0004521',
+    email: 'finance@meridianlogistics.in',
+    contactNumber: '+91 97110 54902',
+    status: 'VERIFIED',
+    createdAt: '2026-11-24T14:40:00.000Z',
+  },
+  {
+    id: 'SUP004',
+    supplierName: 'Zenith Precision Components',
+    beneficiaryName: 'Zenith Precision Pvt Ltd',
+    accountNumber: '918020045612390',
+    ifsc: 'UTIB0000891',
+    email: 'ar@zenithprecision.co.in',
+    contactNumber: '+91 98862 31045',
+    status: 'VERIFIED',
+    createdAt: '2026-12-01T08:50:00.000Z',
+  },
+  {
+    id: 'SUP005',
+    supplierName: 'Kaveri Packaging Enterprises',
+    beneficiaryName: 'Kaveri Packaging',
+    accountNumber: '004205009812',
+    ifsc: 'KKBK0008112',
+    email: 'payments@kaveripack.in',
+    contactNumber: '+91 94440 61298',
+    status: 'VERIFIED',
+    createdAt: '2026-12-06T16:10:00.000Z',
+  },
+];
+
+export const INITIAL_PAYMENTS = [
+  {
+    id: 'PAY-2026-1042',
+    supplierId: 'SUP001',
+    supplierName: 'ABC Industrial Suppliers',
+    invoiceNumber: 'INV-2026-101',
+    amount: 45000,
+    beneficiaryName: 'ABC Suppliers',
+    accountNumber: '998877665544',
+    ifsc: 'HDFC0001234',
+    paymentInstructions:
+      'Urgent: Please process to our newly updated settlement account before end of day.',
+    status: 'SUSPICIOUS',
+    riskScore: 92,
+    flags: [
+      'Bank account mismatch',
+      'Urgent payment instruction wording detected',
+    ],
+    aiExplanation:
+      'The submitted account number (••••5544) differs from the registered supplier record (••••9012). In addition, the payment instructions contain urgency language referencing an updated account, which is a common indicator of a Business Email Compromise (BEC) redirection attempt.',
+    recommendation:
+      'Hold the payment immediately and verify the bank account change with ABC Industrial Suppliers using a previously trusted phone number.',
+    requiresVerification: true,
+    createdAt: '2026-12-19T04:15:00.000Z',
+  },
+  {
+    id: 'PAY-2026-1041',
+    supplierId: 'SUP003',
+    supplierName: 'Meridian Logistics Solutions',
+    invoiceNumber: 'INV-ML-8892',
+    amount: 312000,
+    beneficiaryName: 'Meridian Holdco Services',
+    accountNumber: '77410099281140',
+    ifsc: 'YESB0000219',
+    paymentInstructions:
+      'Updated banking details effective immediately. Do not use prior invoice account.',
+    status: 'HIGH_RISK',
+    riskScore: 96,
+    flags: [
+      'Beneficiary name mismatch',
+      'Bank account mismatch',
+      'IFSC code mismatch',
+      'Account redirection wording detected',
+    ],
+    aiExplanation:
+      'All three core banking identifiers—beneficiary name, bank account number, and IFSC code—deviate from the verified supplier profile for Meridian Logistics Solutions. Instructions explicitly request bypassing the prior account, strongly indicating a fraudulent payment redirection attack.',
+    recommendation:
+      'Block the transaction, escalate to the Finance Security team, and inspect the originating email headers for spoofing.',
+    requiresVerification: true,
+    createdAt: '2026-12-19T02:45:00.000Z',
+  },
+  {
+    id: 'PAY-2026-1040',
+    supplierId: 'SUP002',
+    supplierName: 'Apex Cloud Technologies Pvt Ltd',
+    invoiceNumber: 'INV-ACT-4041',
+    amount: 128500,
+    beneficiaryName: 'Apex Cloud Technologies',
+    accountNumber: '50200048192011',
+    ifsc: 'ICIC0000412',
+    paymentInstructions: 'Monthly cloud hosting subscription renewal for Q4.',
+    status: 'SAFE',
+    riskScore: 8,
+    flags: [],
+    aiExplanation:
+      'Beneficiary name, bank account number, and IFSC code match the verified supplier record exactly. The payment instructions align with routine recurring billing patterns.',
+    recommendation: 'Proceed with standard accounts payable approval workflow.',
+    requiresVerification: false,
+    createdAt: '2026-12-18T14:20:00.000Z',
+  },
+  {
+    id: 'PAY-2026-1039',
+    supplierId: 'SUP004',
+    supplierName: 'Zenith Precision Components',
+    invoiceNumber: 'INV-ZPC-219',
+    amount: 875000,
+    beneficiaryName: 'Zenith Precision Pvt Ltd',
+    accountNumber: '918020045612390',
+    ifsc: 'UTIB0000891',
+    paymentInstructions: 'High-value batch purchase order #PO-9931 settlement.',
+    status: 'PENDING_VERIFICATION',
+    riskScore: 48,
+    flags: ['High-value payment above standard threshold'],
+    aiExplanation:
+      'Submitted bank details match the registered supplier record. However, the payment amount exceeds the standard automated approval limit and requires secondary authorization before release.',
+    recommendation:
+      'Complete dual-approval sign-off and confirm invoice PO-9931 with procurement before disbursing funds.',
+    requiresVerification: true,
+    createdAt: '2026-12-18T10:05:00.000Z',
+  },
+  {
+    id: 'PAY-2026-1038',
+    supplierId: 'SUP005',
+    supplierName: 'Kaveri Packaging Enterprises',
+    invoiceNumber: 'INV-KP-5510',
+    amount: 62400,
+    beneficiaryName: 'Kaveri Packaging',
+    accountNumber: '004205009812',
+    ifsc: 'KKBK0008112',
+    paymentInstructions: 'Corrugated box shipment batch #14 settlement.',
+    status: 'SAFE',
+    riskScore: 12,
+    flags: [],
+    aiExplanation:
+      'All submitted payment credentials exactly match the verified supplier master record with no suspicious instruction anomalies.',
+    recommendation: 'Safe to process via regular payment run.',
+    requiresVerification: false,
+    createdAt: '2026-12-17T16:40:00.000Z',
+  },
+];
+
+/**
+ * Static placeholder response used ONLY in temporary mock fallback mode
+ * when VITE_API_URL is not configured. No client-side AI scoring is performed.
+ */
+export const MOCK_VERIFICATION_RESPONSE = {
+  status: 'SUSPICIOUS',
+  riskScore: 92,
+  flags: [
+    'Bank account number mismatch',
+    'Payment details differ from verified supplier records',
+  ],
+  aiExplanation:
+    'Temporary mock preview response: connect the Python Cloudflare Workers backend via VITE_API_URL for live AI risk analysis.',
+  recommendation: 'Hold payment and independently verify the updated details.',
+  requiresVerification: true,
+};
