@@ -113,6 +113,23 @@ Apply [schema.sql](file:///c:/PayeeGuard%20AI%20Backend/backend/schema.sql) to y
 | `GET` | `/api/payments?limit=50&offset=0&status=&supplierId=` | Retrieve payment verification history |
 | `GET` | `/api/dashboard/stats` | Aggregated supplier/verification counts, status breakdown, amounts, and recent 5 checks |
 
+### Demo Authentication
+
+`POST /api/auth/login` accepts a JSON object with `username` and `password`. On success it returns `accessToken`, `tokenType: "Bearer"`, and `expiresIn: 1800`. The HS256-signed token expires after 30 minutes. Invalid credentials receive a generic `401`; missing authentication configuration returns a safe `503`.
+
+All supplier, payment, and dashboard API routes require the token. Keep `GET /`, `GET /api/health`, and CORS `OPTIONS` requests public. Send the token on protected requests with `Authorization: Bearer <accessToken>`.
+
+Configure these values as Cloudflare Worker secrets; do not put credentials in source, Wrangler `vars`, or frontend code:
+
+```bash
+cd backend
+npx wrangler secret put DEMO_USERNAME
+npx wrangler secret put DEMO_PASSWORD
+npx wrangler secret put AUTH_TOKEN_SECRET
+```
+
+Use a unique demo password and a randomly generated signing secret of at least 32 bytes. Local development can use the same variable names in the ignored `backend/.dev.vars` file. Restrict `ALLOWED_ORIGINS` to the deployed website origin. Frontend code must collect the demo credentials at login and keep the short-lived token out of URLs and logs; do not bundle credentials or the signing secret. All judges share the demo identity, and rotating `AUTH_TOKEN_SECRET` invalidates outstanding tokens.
+
 ### Supplier Management API
 
 #### `POST /api/suppliers` — Register a Trusted Supplier

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import io
 import json
 import sys
 import types
 import unittest
+import time
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -22,10 +26,16 @@ if str(SRC_DIR) not in sys.path:
 import entry
 from services import database, verification
 from utils.security import (
+    AUTH_TOKEN_AUDIENCE,
+    AUTH_TOKEN_ISSUER,
+    AUTH_TOKEN_TTL_SECONDS,
+    create_auth_token,
+    get_auth_token_secret,
     hash_account_number,
     mask_account_number,
     safe_log,
     sanitize_for_ai,
+    verify_auth_token,
 )
 from utils.validation import (
     ValidationError,
@@ -34,6 +44,22 @@ from utils.validation import (
     validate_status_filter,
     validate_supplier_payload,
 )
+
+
+_TEST_DEMO_USERNAME = "synthetic-judge"
+_TEST_DEMO_PASSWORD = "synthetic-demo-password"
+_TEST_AUTH_TOKEN_SECRET = "synthetic-test-auth-token-secret-at-least-32-bytes"
+
+
+def _sign_test_token(claims: dict[str, object]) -> str:
+    def _encode(value: bytes) -> str:
+        return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+    header = _encode(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = _encode(json.dumps(claims, separators=(",", ":"), sort_keys=True).encode())
+    signing_input = f"{header}.{payload}".encode("ascii")
+    signature = hmac.new(_TEST_AUTH_TOKEN_SECRET.encode(), signing_input, hashlib.sha256).digest()
+    return f"{header}.{payload}.{_encode(signature)}"
 
 
 class FakeRequest:
@@ -46,7 +72,9 @@ class FakeRequest:
     ):
         self.method = method
         self.url = url
-        self.headers = headers or {}
+        self.headers = headers if headers is not None else {
+            "Authorization": f"Bearer {create_auth_token(_TEST_DEMO_USERNAME, _TEST_AUTH_TOKEN_SECRET)}"
+        }
         if isinstance(body, dict):
             self._body = json.dumps(body)
         elif body is None:
@@ -59,9 +87,19 @@ class FakeRequest:
 
 
 class FakeEnv:
-    def __init__(self, *, with_hyperdrive: bool = True, allowed_origins: str = "*"):
+    def __init__(
+        self,
+        *,
+        with_hyperdrive: bool = True,
+        allowed_origins: str = "*",
+        with_auth: bool = True,
+    ):
         self.ALLOWED_ORIGINS = allowed_origins
         self.AI = object()
+        if with_auth:
+            self.DEMO_USERNAME = _TEST_DEMO_USERNAME
+            self.DEMO_PASSWORD = _TEST_DEMO_PASSWORD
+            self.AUTH_TOKEN_SECRET = _TEST_AUTH_TOKEN_SECRET
         if with_hyperdrive:
             self.HYPERDRIVE = types.SimpleNamespace(
                 host="127.0.0.1",
@@ -469,6 +507,173 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["requiresVerification"])
         self.assertIn("Duplicate invoice number detected for this supplier", result["flags"])
         self.assertIn("Unusually high payment amount compared to supplier history", result["flags"])
+
+
+class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.env = FakeEnv()
+
+    async def test_login_returns_signed_bearer_token(self):
+        response = await entry.route_request(
+            FakeRequest(
+                "POST",
+                "https://api.example/api/auth/login",
+                body={"username": _TEST_DEMO_USERNAME, "password": _TEST_DEMO_PASSWORD},
+                headers={},
+            ),
+            self.env,
+        )
+
+        self.assertEqual(response.status, 200)
+        body = json.loads(response.body)
+        self.assertEqual(body["tokenType"], "Bearer")
+        self.assertEqual(body["expiresIn"], AUTH_TOKEN_TTL_SECONDS)
+        claims = verify_auth_token(body["accessToken"], _TEST_AUTH_TOKEN_SECRET)
+        self.assertIsNotNone(claims)
+        self.assertEqual(claims["sub"], _TEST_DEMO_USERNAME)
+        self.assertNotIn(_TEST_DEMO_PASSWORD, response.body)
+
+    async def test_login_rejects_invalid_username_and_password(self):
+        for credentials in (
+            {"username": "wrong-user", "password": _TEST_DEMO_PASSWORD},
+            {"username": _TEST_DEMO_USERNAME, "password": "wrong-password"},
+        ):
+            with self.subTest(username=credentials["username"]):
+                response = await entry.route_request(
+                    FakeRequest(
+                        "POST",
+                        "https://api.example/api/auth/login",
+                        body=credentials,
+                        headers={},
+                    ),
+                    self.env,
+                )
+                self.assertEqual(response.status, 401)
+                self.assertEqual(json.loads(response.body)["error"]["code"], "INVALID_CREDENTIALS")
+                self.assertNotIn(_TEST_DEMO_PASSWORD, response.body)
+
+    async def test_missing_authentication_header_is_unauthorized(self):
+        response = await entry.route_request(
+            FakeRequest("GET", "https://api.example/api/suppliers", headers={}),
+            self.env,
+        )
+        self.assertEqual(response.status, 401)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "UNAUTHORIZED")
+
+    async def test_malformed_bearer_token_is_unauthorized(self):
+        response = await entry.route_request(
+            FakeRequest(
+                "GET",
+                "https://api.example/api/suppliers",
+                headers={"Authorization": "Bearer not-a-token"},
+            ),
+            self.env,
+        )
+        self.assertEqual(response.status, 401)
+
+    async def test_invalid_token_signature_is_unauthorized(self):
+        token = create_auth_token(_TEST_DEMO_USERNAME, _TEST_AUTH_TOKEN_SECRET)
+        header, payload, signature = token.split(".")
+        changed_first_char = "A" if signature[0] != "A" else "B"
+        invalid_token = f"{header}.{payload}.{changed_first_char}{signature[1:]}"
+        response = await entry.route_request(
+            FakeRequest(
+                "GET",
+                "https://api.example/api/suppliers",
+                headers={"Authorization": f"Bearer {invalid_token}"},
+            ),
+            self.env,
+        )
+        self.assertEqual(response.status, 401)
+
+    async def test_expired_token_is_unauthorized(self):
+        expired_token = create_auth_token(
+            _TEST_DEMO_USERNAME,
+            _TEST_AUTH_TOKEN_SECRET,
+            now=int(time.time()) - AUTH_TOKEN_TTL_SECONDS - 1,
+        )
+        response = await entry.route_request(
+            FakeRequest(
+                "GET",
+                "https://api.example/api/suppliers",
+                headers={"Authorization": f"Bearer {expired_token}"},
+            ),
+            self.env,
+        )
+        self.assertEqual(response.status, 401)
+
+    async def test_wrong_issuer_and_audience_tokens_are_unauthorized(self):
+        valid_claims = verify_auth_token(
+            create_auth_token(_TEST_DEMO_USERNAME, _TEST_AUTH_TOKEN_SECRET),
+            _TEST_AUTH_TOKEN_SECRET,
+        )
+        self.assertIsNotNone(valid_claims)
+        for claims in (
+            {**valid_claims, "iss": "wrong-issuer"},
+            {**valid_claims, "aud": "wrong-audience"},
+        ):
+            token = _sign_test_token(claims)
+            response = await entry.route_request(
+                FakeRequest(
+                    "GET",
+                    "https://api.example/api/suppliers",
+                    headers={"Authorization": f"Bearer {token}"},
+                ),
+                self.env,
+            )
+            self.assertEqual(response.status, 401)
+
+    async def test_valid_token_reaches_all_protected_route_handlers(self):
+        sentinel = object()
+        with patch.object(entry, "handle_create_supplier", new=AsyncMock(return_value=sentinel)), \
+             patch.object(entry, "handle_get_supplier", new=AsyncMock(return_value=sentinel)), \
+             patch.object(entry, "handle_list_suppliers", new=AsyncMock(return_value=sentinel)), \
+             patch.object(entry, "handle_verify_payment", new=AsyncMock(return_value=sentinel)), \
+             patch.object(entry, "handle_list_payments", new=AsyncMock(return_value=sentinel)), \
+             patch.object(entry, "handle_dashboard_stats", new=AsyncMock(return_value=sentinel)):
+            requests = (
+                ("POST", "/api/suppliers", {}),
+                ("GET", "/api/suppliers", {}),
+                ("GET", "/api/suppliers/SUP001", {}),
+                ("POST", "/api/payments/verify", {}),
+                ("GET", "/api/payments", {}),
+                ("GET", "/api/dashboard/stats", {}),
+            )
+            for method, path, body in requests:
+                with self.subTest(method=method, path=path):
+                    response = await entry.route_request(
+                        FakeRequest(method, f"https://api.example{path}", body=body),
+                        self.env,
+                    )
+                    self.assertIs(response, sentinel)
+
+    async def test_health_and_options_are_public_without_authentication(self):
+        for path in ("/", "/api/health"):
+            response = await entry.route_request(
+                FakeRequest("GET", f"https://api.example{path}", headers={}),
+                self.env,
+            )
+            self.assertEqual(response.status, 200)
+
+        options = await entry.route_request(
+            FakeRequest("OPTIONS", "https://api.example/api/suppliers", headers={}),
+            self.env,
+        )
+        self.assertEqual(options.status, 204)
+
+    async def test_login_returns_safe_error_when_worker_secrets_are_missing(self):
+        response = await entry.route_request(
+            FakeRequest(
+                "POST",
+                "https://api.example/api/auth/login",
+                body={"username": _TEST_DEMO_USERNAME, "password": _TEST_DEMO_PASSWORD},
+                headers={},
+            ),
+            FakeEnv(with_auth=False),
+        )
+        self.assertEqual(response.status, 503)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "AUTH_CONFIGURATION_ERROR")
+        self.assertNotIn(_TEST_DEMO_PASSWORD, response.body)
 
 
 class RouterTests(unittest.IsolatedAsyncioTestCase):
