@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-_DIGIT_SEQUENCE_RE = re.compile(r"\b\d{6,}\b")
+_ACCOUNT_LIKE_SEQUENCE_RE = re.compile(r"(?<!\w)\d(?:[ \t-]*\d){5,}(?!\w)")
 _SENSITIVE_KEY_TOKENS = (
     "account",
     "password",
@@ -60,12 +60,12 @@ def hash_account_number(value: str) -> str:
 
 
 def redact_sensitive_text(text: str) -> str:
-    """Mask long digit runs in log messages so account numbers are never logged."""
+    """Mask account-like digit sequences in free-text log messages."""
     def _mask_match(match: re.Match[str]) -> str:
-        raw = match.group(0)
-        return ("*" * (len(raw) - 4)) + raw[-4:]
+        digits = re.sub(r"[\s-]", "", match.group(0))
+        return ("*" * (len(digits) - 4)) + digits[-4:]
 
-    return _DIGIT_SEQUENCE_RE.sub(_mask_match, text)
+    return _ACCOUNT_LIKE_SEQUENCE_RE.sub(_mask_match, text)
 
 
 def _redact_value(key: str, value: Any) -> Any:

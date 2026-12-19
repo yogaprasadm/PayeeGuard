@@ -179,18 +179,25 @@ class SecurityTests(unittest.TestCase):
         with redirect_stdout(buf):
             safe_log(
                 "INFO",
-                "Check failed for 123456789012",
+                "Check failed for 123456789012, 1234 5678 9012, "
+                "1234-5678-9012. Counts: 42, 2026, 12345.\n"
+                "Separate lines: 12345\n67890.",
                 accountNumber="999988887777",
                 password="my-db-password",
                 supplierId="SUP001",
             )
         output = buf.getvalue()
         self.assertNotIn("123456789012", output)
+        self.assertNotIn("1234 5678 9012", output)
+        self.assertNotIn("1234-5678-9012", output)
         self.assertNotIn("999988887777", output)
         self.assertNotIn("my-db-password", output)
         self.assertIn("********9012", output)
         self.assertIn("********7777", output)
         self.assertIn("[REDACTED]", output)
+        self.assertIn("Counts: 42, 2026, 12345.", output)
+        logged_message = json.loads(output)["message"]
+        self.assertIn("Separate lines: 12345\n67890.", logged_message)
 
     def test_hash_account_number_normalized(self):
         self.assertEqual(
