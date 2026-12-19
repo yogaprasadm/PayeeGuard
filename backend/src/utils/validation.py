@@ -176,7 +176,7 @@ def validate_supplier_payload(data: Any) -> dict[str, Any]:
         "bankName": bank_name,
         "verifiedContactEmail": verified_email,
         "verifiedContactPhone": verified_phone,
-        "isVerified": is_verified,
+        "isVerified": False,
         "notes": notes,
     }
 
