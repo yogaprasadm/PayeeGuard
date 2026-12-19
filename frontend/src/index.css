@@ -1,0 +1,183 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+    font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    line-height: 1.5;
+    color: #f1f5f9;
+    background-color: #050b18;
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.018em;
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid #93c5fd;
+    outline-offset: 3px;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  select option {
+    background-color: #0b152a;
+    color: #f1f5f9;
+  }
+}
+
+@layer components {
+  .cyber-canvas {
+    background-color: #050b18;
+    background-image:
+      radial-gradient(ellipse 65% 45% at 15% -5%, rgba(37, 99, 235, 0.16), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 92% 2%, rgba(124, 58, 237, 0.11), transparent 60%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 680 520'%3E%3Cg fill='none' stroke='%233B82F6' stroke-opacity='.14' stroke-width='1'%3E%3Cpath d='M38 42L150 100L284 54L390 120L540 72L650 150M38 42L90 200L214 252L150 100M90 200L214 252L310 190L390 120M214 252L120 390L270 450L380 330L480 300L575 245L540 72M310 190L480 300M380 330L270 450L380 500L570 470L648 380L575 245M480 300L648 380M380 330L380 500'/%3E%3Cpath d='M284 54L310 190M390 120L480 300M120 390L38 470M570 470L650 430' stroke='%238B5CF6' stroke-opacity='.12'/%3E%3C/g%3E%3Cg fill='%2393C5FD' fill-opacity='.24'%3E%3Ccircle cx='38' cy='42' r='2'/%3E%3Ccircle cx='150' cy='100' r='2'/%3E%3Ccircle cx='284' cy='54' r='2'/%3E%3Ccircle cx='390' cy='120' r='2'/%3E%3Ccircle cx='540' cy='72' r='2'/%3E%3Ccircle cx='650' cy='150' r='2'/%3E%3Ccircle cx='90' cy='200' r='2'/%3E%3Ccircle cx='214' cy='252' r='2'/%3E%3Ccircle cx='310' cy='190' r='2'/%3E%3Ccircle cx='480' cy='300' r='2'/%3E%3Ccircle cx='575' cy='245' r='2'/%3E%3Ccircle cx='120' cy='390' r='2'/%3E%3Ccircle cx='270' cy='450' r='2'/%3E%3Ccircle cx='380' cy='330' r='2'/%3E%3Ccircle cx='380' cy='500' r='2'/%3E%3Ccircle cx='570' cy='470' r='2'/%3E%3Ccircle cx='648' cy='380' r='2'/%3E%3C/g%3E%3C/svg%3E"),
+      radial-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 680px 520px, 26px 26px;
+    background-position: center, center, center top, 0 0;
+    background-repeat: no-repeat, no-repeat, repeat, repeat;
+    background-attachment: fixed;
+  }
+
+  .card {
+    @apply rounded-2xl border border-white/[0.08] bg-surface-card/90 shadow-card backdrop-blur-sm;
+  }
+
+  .card-hover {
+    @apply transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400/30 hover:bg-cyber-800/90 hover:shadow-panel;
+  }
+
+  .glass-subtle {
+    @apply rounded-xl border border-white/[0.07] bg-white/[0.035] backdrop-blur-sm;
+  }
+
+  .surface-muted {
+    @apply rounded-xl border border-white/[0.08] bg-white/[0.035];
+  }
+
+  .section-eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-200;
+  }
+
+  .table-th {
+    @apply px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-300;
+  }
+
+  .table-td {
+    @apply px-5 py-3.5 text-sm text-slate-300;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-gradient-to-r from-brand-600 via-brand-500 to-accent-600 px-4 py-2.5 text-sm font-semibold text-white shadow-glow transition-all duration-200 hover:-translate-y-px hover:brightness-110 active:translate-y-0 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/80 focus-visible:ring-offset-2 focus-visible:ring-offset-cyber-950 disabled:cursor-not-allowed disabled:opacity-55;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.14] bg-white/[0.055] px-4 py-2.5 text-sm font-medium text-slate-100 shadow-subtle backdrop-blur-sm transition-all duration-200 hover:-translate-y-px hover:border-brand-300/45 hover:bg-white/[0.1] active:translate-y-0 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/70 focus-visible:ring-offset-2 focus-visible:ring-offset-cyber-950 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-navy {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-brand-300/30 bg-navy-800/90 px-4 py-2.5 text-sm font-medium text-brand-100 shadow-subtle transition-all duration-200 hover:-translate-y-px hover:border-brand-300/50 hover:bg-navy-700/90 hover:text-white active:translate-y-0 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/70 focus-visible:ring-offset-2 focus-visible:ring-offset-cyber-950 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-300 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white active:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-cyber-950 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .input-field {
+    @apply block w-full rounded-xl border border-white/[0.14] bg-cyber-900/90 px-3.5 py-2.5 text-sm text-white shadow-subtle placeholder-slate-400 transition-colors duration-150 hover:border-white/[0.24] focus:border-brand-300/80 focus:bg-cyber-900 focus:outline-none focus:ring-2 focus:ring-brand-400/30 disabled:cursor-not-allowed disabled:bg-white/[0.03] disabled:text-slate-500;
+  }
+
+  .input-error {
+    @apply border-red-400/70 hover:border-red-400 focus:border-red-400 focus:ring-red-500/25;
+  }
+
+  .form-label {
+    @apply mb-1.5 block text-[13px] font-semibold text-slate-200;
+  }
+
+  .skeleton-bar {
+    @apply rounded-md bg-gradient-to-r from-white/[0.05] via-white/[0.12] to-white/[0.05] bg-[length:200%_100%] animate-shimmer;
+  }
+
+  .glow-divider {
+    @apply h-px w-full bg-gradient-to-r from-transparent via-brand-400/30 to-transparent;
+  }
+}
+
+@media (max-width: 1023px) {
+  .cyber-canvas {
+    background-attachment: scroll;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Custom dark scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(5, 11, 24, 0.5);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(96, 165, 250, 0.45);
+}
+
+/* Clean high-contrast light print layout for audit dossier PDFs */
+@media print {
+  html,
+  body,
+  .cyber-canvas {
+    color-scheme: light !important;
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+  }
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .card {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    border-color: #cbd5e1 !important;
+  }
+}
