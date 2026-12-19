@@ -695,6 +695,202 @@ class DatabaseParameterizedQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["recentVerifications"][0]["flags"], ["Bank account number mismatch"])
         self.assertTrue(fake_conn.closed)
 
+    async def test_invalid_hyperdrive_attributes_raise_config_error(self):
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            @staticmethod
+            def connect(**kwargs):
+                raise AssertionError("connect should not be called for invalid Hyperdrive params")
+
+        bad_port_env = FakeEnv()
+        bad_port_env.HYPERDRIVE.port = "not-a-port"
+        empty_host_env = FakeEnv()
+        empty_host_env.HYPERDRIVE.host = "   "
+
+        with patch.object(database, "pymysql", FakePyMySQL):
+            with self.assertRaises(database.DatabaseConfigError):
+                await database.get_supplier_by_id(bad_port_env, "SUP001")
+            with self.assertRaises(database.DatabaseConfigError):
+                await database.get_supplier_by_id(empty_host_env, "SUP001")
+
+    async def test_create_supplier_commits_and_maps_duplicate_integrity_error(self):
+        executed: list[tuple[str, tuple]] = []
+        created_row = _sample_supplier_row()
+        conn_ok = FakeConnection(executed, fetchone_queue=[created_row])
+
+        class FakeIntegrityError(Exception):
+            pass
+
+        class FakePyMySQLOk:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                IntegrityError = FakeIntegrityError
+
+            @staticmethod
+            def connect(**kwargs):
+                return conn_ok
+
+        supplier_payload = validate_supplier_payload(
+            {
+                "id": "SUP001",
+                "beneficiaryName": "ABC Suppliers",
+                "accountNumber": "123456789012",
+                "ifsc": "ABCD0001234",
+            }
+        )
+        with patch.object(database, "pymysql", FakePyMySQLOk):
+            row = await database.create_supplier(FakeEnv(), supplier_payload)
+
+        self.assertEqual(row["id"], "SUP001")
+        self.assertTrue(conn_ok.committed)
+        self.assertTrue(conn_ok.closed)
+        self.assertIn("INSERT INTO suppliers", executed[0][0])
+        self.assertNotIn("123456789012", executed[0][0])
+
+        class FailingDuplicateCursor(FakeCursor):
+            def execute(self, sql: str, params=None):
+                raise FakeIntegrityError(1062, "Duplicate entry")
+
+        class FailingDuplicateConn(FakeConnection):
+            def cursor(self):
+                return FailingDuplicateCursor([], [], [])
+
+        dup_conn = FailingDuplicateConn([])
+
+        class FakePyMySQLDup(FakePyMySQLOk):
+            @staticmethod
+            def connect(**kwargs):
+                return dup_conn
+
+        with patch.object(database, "pymysql", FakePyMySQLDup):
+            with self.assertRaises(database.DuplicateResourceError):
+                await database.create_supplier(FakeEnv(), supplier_payload)
+
+        self.assertTrue(dup_conn.rolled_back)
+        self.assertTrue(dup_conn.closed)
+
+    async def test_broken_rollback_and_close_do_not_mask_database_error(self):
+        class BrokenCursor(FakeCursor):
+            def execute(self, sql: str, params=None):
+                raise RuntimeError("Lost connection to MySQL server with test_password_never_exposed")
+
+        class BrokenConn(FakeConnection):
+            def cursor(self):
+                return BrokenCursor([], [], [])
+
+            def rollback(self):
+                raise RuntimeError("rollback failed on dead socket")
+
+            def close(self):
+                raise RuntimeError("close failed on dead socket")
+
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                class IntegrityError(Exception):
+                    pass
+
+            @staticmethod
+            def connect(**kwargs):
+                return BrokenConn([])
+
+        supplier_payload = validate_supplier_payload(
+            {
+                "id": "SUP002",
+                "beneficiaryName": "Sunrise Logistics",
+                "accountNumber": "987654321098",
+                "ifsc": "SBIN0004321",
+            }
+        )
+        with patch.object(database, "pymysql", FakePyMySQL):
+            with self.assertRaises(database.DatabaseError) as ctx:
+                await database.create_supplier(FakeEnv(), supplier_payload)
+
+        self.assertNotIn("test_password_never_exposed", str(ctx.exception))
+
+    async def test_save_payment_verification_reload_none_raises_and_rolls_back(self):
+        executed: list[tuple[str, tuple]] = []
+        conn = FakeConnection(executed, fetchone_queue=[None])
+
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                class IntegrityError(Exception):
+                    pass
+
+            @staticmethod
+            def connect(**kwargs):
+                return conn
+
+        record = {
+            "id": "PAY-NONE",
+            "supplierId": "SUP001",
+            "registeredSupplierId": "SUP001",
+            "invoiceNumber": "INV-1",
+            "amount": 100.0,
+            "currency": "INR",
+            "submittedBeneficiaryName": "ABC Suppliers",
+            "submittedAccountNumberMasked": "********9012",
+            "submittedAccountHash": hash_account_number("123456789012"),
+            "submittedIfsc": "ABCD0001234",
+            "paymentInstructions": "",
+            "status": "SAFE",
+            "riskScore": 0,
+            "flags": [],
+            "contextualRiskIndicators": [],
+            "aiExplanation": "ok",
+            "recommendation": "ok",
+            "requiresVerification": False,
+            "aiModuleStatus": "ok",
+            "verificationNote": verification.AUTHENTICITY_NOTE,
+        }
+        with patch.object(database, "pymysql", FakePyMySQL):
+            with self.assertRaises(database.DatabaseError):
+                await database.save_payment_verification(FakeEnv(), record)
+
+        self.assertTrue(conn.rolled_back)
+        self.assertTrue(conn.closed)
+
+    async def test_list_payments_filters_are_parameterized(self):
+        executed: list[tuple[str, tuple]] = []
+        conn = FakeConnection(executed, fetchall_queue=[[]])
+
+        class FakePyMySQL:
+            class cursors:
+                DictCursor = object
+
+            class err:
+                class IntegrityError(Exception):
+                    pass
+
+            @staticmethod
+            def connect(**kwargs):
+                return conn
+
+        with patch.object(database, "pymysql", FakePyMySQL):
+            rows = await database.list_payments(
+                FakeEnv(),
+                limit=10,
+                offset=5,
+                status="SUSPICIOUS",
+                supplier_id="SUP001' OR '1'='1",
+            )
+
+        self.assertEqual(rows, [])
+        sql, params = executed[0]
+        self.assertIn("WHERE status = %s AND supplier_id = %s", sql)
+        self.assertNotIn("OR '1'='1", sql)
+        self.assertEqual(params, ("SUSPICIOUS", "SUP001' OR '1'='1", 10, 5))
+        self.assertTrue(conn.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,9 @@ Security invariants:
 - Connection credentials are read exclusively from the env.HYPERDRIVE binding.
 - Every SQL statement uses parameterized (%s) placeholders.
 - Complete bank account numbers are never logged or returned by public serializers.
-- Synchronous PyMySQL calls are serialized via asyncio.Lock() per Cloudflare guidance.
+- Synchronous PyMySQL calls are serialized via asyncio.Lock() to prevent interleaved
+  access on an isolate; note that asyncio.Lock does NOT make blocking calls non-blocking.
+  For high-concurrency production workloads, migrate internals to aiomysql.
 """
 
 from __future__ import annotations
@@ -47,17 +49,42 @@ def _get_hyperdrive_params(env: Any) -> dict[str, Any]:
         )
     hd = env.HYPERDRIVE
     try:
-        return {
-            "host": hd.host,
-            "port": int(hd.port),
-            "user": hd.user,
-            "password": hd.password,
-            "database": hd.database,
-        }
-    except AttributeError as exc:
+        host = str(hd.host or "").strip()
+        port = int(hd.port)
+        user = str(hd.user or "").strip()
+        password = "" if hd.password is None else str(hd.password)
+        database = str(hd.database or "").strip()
+    except (AttributeError, TypeError, ValueError) as exc:
         raise DatabaseConfigError(
-            "HYPERDRIVE binding is missing expected connection attributes (host, port, user, password, database)."
+            "HYPERDRIVE binding is missing valid connection attributes (host, port, user, password, database)."
         ) from exc
+
+    if not host or not user or not database or port <= 0 or port > 65535:
+        raise DatabaseConfigError(
+            "HYPERDRIVE binding contains empty or invalid connection parameters."
+        )
+
+    return {
+        "host": host,
+        "port": port,
+        "user": user,
+        "password": password,
+        "database": database,
+    }
+
+
+def _safe_rollback(conn: Any) -> None:
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+
+
+def _safe_close(conn: Any) -> None:
+    try:
+        conn.close()
+    except Exception:
+        pass
 
 
 def _connect(env: Any):
@@ -199,9 +226,14 @@ async def create_supplier(env: Any, supplier: dict[str, Any]) -> dict[str, Any]:
                 )
                 row = cursor.fetchone()
             conn.commit()
+            if row is None:
+                raise DatabaseError("Supplier record could not be reloaded after insert.")
             return row
+        except DatabaseError:
+            _safe_rollback(conn)
+            raise
         except Exception as exc:
-            conn.rollback()
+            _safe_rollback(conn)
             if pymysql is not None and isinstance(exc, pymysql.err.IntegrityError):
                 code = exc.args[0] if exc.args else None
                 if code == 1062:
@@ -211,7 +243,7 @@ async def create_supplier(env: Any, supplier: dict[str, Any]) -> dict[str, Any]:
             safe_log("ERROR", "Failed to create supplier", supplierId=supplier["id"], errorType=type(exc).__name__)
             raise DatabaseError("Unable to register supplier in database.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
 
 async def list_suppliers(env: Any, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
@@ -234,7 +266,7 @@ async def list_suppliers(env: Any, limit: int = 50, offset: int = 0) -> list[dic
             safe_log("ERROR", "Failed to list suppliers", errorType=type(exc).__name__)
             raise DatabaseError("Unable to retrieve suppliers from database.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
 
 async def get_supplier_by_id(env: Any, supplier_id: str) -> dict[str, Any] | None:
@@ -256,7 +288,7 @@ async def get_supplier_by_id(env: Any, supplier_id: str) -> dict[str, Any] | Non
             safe_log("ERROR", "Failed to fetch supplier", supplierId=supplier_id, errorType=type(exc).__name__)
             raise DatabaseError("Unable to retrieve supplier from database.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
 
 async def get_payment_context(
@@ -297,7 +329,7 @@ async def get_payment_context(
             )
             raise DatabaseError("Unable to inspect payment history in database.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
 
 async def save_payment_verification(env: Any, record: dict[str, Any]) -> dict[str, Any]:
@@ -372,9 +404,14 @@ async def save_payment_verification(env: Any, record: dict[str, Any]) -> dict[st
                 )
                 row = cursor.fetchone()
             conn.commit()
+            if row is None:
+                raise DatabaseError("Payment verification record could not be reloaded after insert.")
             return row
+        except DatabaseError:
+            _safe_rollback(conn)
+            raise
         except Exception as exc:
-            conn.rollback()
+            _safe_rollback(conn)
             safe_log(
                 "ERROR",
                 "Failed to save payment verification",
@@ -384,7 +421,7 @@ async def save_payment_verification(env: Any, record: dict[str, Any]) -> dict[st
             )
             raise DatabaseError("Unable to store payment verification result.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
 
 async def list_payments(
@@ -430,7 +467,7 @@ async def list_payments(
             safe_log("ERROR", "Failed to list payment verifications", errorType=type(exc).__name__)
             raise DatabaseError("Unable to retrieve payment history from database.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
 
 async def get_dashboard_stats(env: Any) -> dict[str, Any]:
@@ -480,7 +517,7 @@ async def get_dashboard_stats(env: Any) -> dict[str, Any]:
             safe_log("ERROR", "Failed to compute dashboard stats", errorType=type(exc).__name__)
             raise DatabaseError("Unable to compute dashboard statistics.") from exc
         finally:
-            conn.close()
+            _safe_close(conn)
 
     suspicious = int(pay.get("suspicious_count") or 0)
     high_risk = int(pay.get("high_risk_count") or 0)
