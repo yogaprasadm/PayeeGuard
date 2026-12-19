@@ -12,7 +12,7 @@ from services.database import (
     serialize_supplier_public,
 )
 from utils.http import RequestParseError, error_response, json_response, read_json_body
-from utils.security import safe_log
+from utils.security import safe_log, verify_bearer_authorization
 from utils.validation import (
     ValidationError,
     validate_pagination,
@@ -22,7 +22,23 @@ from utils.validation import (
 
 
 async def handle_create_supplier(request: Any, env: Any, cors_origin: str):
-    """POST /api/suppliers - Register a trusted supplier."""
+    """POST /api/suppliers - Admin-only registration of an unverified supplier."""
+    admin_token = getattr(env, "SUPPLIER_ADMIN_TOKEN", None)
+    if not isinstance(admin_token, str) or not admin_token.strip():
+        return error_response(
+            "AUTH_CONFIGURATION_ERROR",
+            "Supplier registration authentication is not configured.",
+            status=503,
+            cors_origin=cors_origin,
+        )
+    if not verify_bearer_authorization(request, admin_token):
+        return error_response(
+            "UNAUTHORIZED",
+            "Administrator authorization is required.",
+            status=401,
+            cors_origin=cors_origin,
+        )
+
     try:
         body = await read_json_body(request)
         validated = validate_supplier_payload(body)
@@ -40,7 +56,7 @@ async def handle_create_supplier(request: Any, env: Any, cors_origin: str):
     except DuplicateResourceError as exc:
         return error_response("CONFLICT", str(exc), status=409, cors_origin=cors_origin)
 
-    safe_log("INFO", "Registered trusted supplier", supplierId=validated["id"])
+    safe_log("INFO", "Registered supplier pending verification", supplierId=validated["id"])
     return json_response(serialize_supplier_public(row), status=201, cors_origin=cors_origin)
 
 

@@ -197,6 +197,51 @@ def hash_account_number(value: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def verify_bearer_authorization(request: Any, expected_token: Any) -> bool:
+    """Constant-time verify an Authorization: Bearer token without logging it."""
+    if (
+        not isinstance(expected_token, str)
+        or not expected_token
+        or expected_token != expected_token.strip()
+        or any(character.isspace() for character in expected_token)
+    ):
+        return False
+
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return False
+
+    try:
+        authorization = headers.get("Authorization")
+    except (AttributeError, TypeError):
+        authorization = None
+
+    if authorization is None and hasattr(headers, "items"):
+        try:
+            authorization = next(
+                (
+                    value
+                    for name, value in headers.items()
+                    if str(name).casefold() == "authorization"
+                ),
+                None,
+            )
+        except (AttributeError, TypeError):
+            authorization = None
+
+    if not isinstance(authorization, str):
+        return False
+
+    parts = authorization.split()
+    if len(parts) != 2 or parts[0].casefold() != "bearer":
+        return False
+
+    return hmac.compare_digest(
+        parts[1].encode("utf-8"),
+        expected_token.encode("utf-8"),
+    )
+
+
 def redact_sensitive_text(text: str) -> str:
     """Mask account-like digit sequences in free-text log messages."""
     def _mask_match(match: re.Match[str]) -> str:

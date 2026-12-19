@@ -100,6 +100,9 @@ def _connect(env: Any):
         connect_timeout=10,
         read_timeout=15,
         write_timeout=15,
+        # Hyperdrive handles TLS to the database origin; PyMySQL's default
+        # preferred TLS mode is incompatible with the Workers socket adapter.
+        ssl_disabled=True,
         autocommit=False,
     )
 
@@ -178,7 +181,7 @@ def serialize_payment_public(row: dict[str, Any]) -> dict[str, Any]:
 
 
 async def create_supplier(env: Any, supplier: dict[str, Any]) -> dict[str, Any]:
-    """Insert a new trusted supplier and return the created DB row."""
+    """Insert a new unverified supplier and return the created DB row."""
     last4 = get_account_last4(supplier["accountNumber"])
     sql = """
         INSERT INTO suppliers (
@@ -205,7 +208,7 @@ async def create_supplier(env: Any, supplier: dict[str, Any]) -> dict[str, Any]:
         supplier["bankName"],
         supplier["verifiedContactEmail"],
         supplier["verifiedContactPhone"],
-        1 if supplier["isVerified"] else 0,
+        0,  # Supplier registration never grants verified/trusted status.
         supplier["notes"],
     )
 

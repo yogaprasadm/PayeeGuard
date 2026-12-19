@@ -23,6 +23,8 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+_TEST_ADMIN_TOKEN = "test-only-supplier-admin-token"
+
 import entry
 from services import database, verification
 from utils.security import (
@@ -95,6 +97,7 @@ class FakeEnv:
         with_auth: bool = True,
     ):
         self.ALLOWED_ORIGINS = allowed_origins
+        self.SUPPLIER_ADMIN_TOKEN = _TEST_ADMIN_TOKEN
         self.AI = object()
         if with_auth:
             self.DEMO_USERNAME = _TEST_DEMO_USERNAME
@@ -108,6 +111,10 @@ class FakeEnv:
                 password="test_password_never_exposed",
                 database="payeeguard_test",
             )
+
+
+def _admin_headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {_TEST_ADMIN_TOKEN}"}
 
 
 def _sample_supplier_row(**overrides):
@@ -258,6 +265,19 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(result["ifsc"], "ABCD0001234")
         self.assertEqual(result["name"], "ABC Suppliers")
         self.assertFalse(result["isVerified"])
+
+    def test_supplier_payload_rejects_client_verified_status(self):
+        with self.assertRaises(ValidationError) as ctx:
+            validate_supplier_payload(
+                {
+                    "id": "SUP001",
+                    "beneficiaryName": "ABC Suppliers",
+                    "accountNumber": "123456789012",
+                    "ifsc": "ABCD0001234",
+                    "isVerified": True,
+                }
+            )
+        self.assertIn("isVerified", {item["field"] for item in ctx.exception.details})
 
     def test_invalid_supplier_payload_rejects_bad_ifsc_and_email(self):
         with self.assertRaises(ValidationError) as ctx:
@@ -730,7 +750,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["status"], "ok")
 
     async def test_suppliers_crud_endpoints_mask_account_number(self):
-        row = _sample_supplier_row()
+        row = _sample_supplier_row(is_verified=0)
         with patch("routes.suppliers.create_supplier", new=AsyncMock(return_value=row)):
             res = await entry.route_request(
                 FakeRequest(
@@ -742,12 +762,15 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                         "accountNumber": "123456789012",
                         "ifsc": "ABCD0001234",
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
         self.assertEqual(res.status, 201)
         self.assertNotIn("123456789012", res.body)
-        self.assertEqual(json.loads(res.body)["accountNumberMasked"], "********9012")
+        response_body = json.loads(res.body)
+        self.assertEqual(response_body["accountNumberMasked"], "********9012")
+        self.assertFalse(response_body["isVerified"])
 
         with patch("routes.suppliers.create_supplier", new=AsyncMock(side_effect=database.DuplicateResourceError("dup"))):
             dup = await entry.route_request(
@@ -760,6 +783,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                         "accountNumber": "123456789012",
                         "ifsc": "ABCD0001234",
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1017,6 +1041,7 @@ class DatabaseParameterizedQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(conn_ok.closed)
         self.assertIn("INSERT INTO suppliers", executed[0][0])
         self.assertNotIn("123456789012", executed[0][0])
+        self.assertEqual(executed[0][1][9], 0)
 
         class FailingDuplicateCursor(FakeCursor):
             def execute(self, sql: str, params=None):
@@ -1168,6 +1193,77 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.env = FakeEnv()
 
+    async def test_register_supplier_without_authorization_returns_401(self):
+        with patch("routes.suppliers.create_supplier", new=AsyncMock()) as mock_create:
+            response = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body=_sample_payment_payload(),
+                ),
+                self.env,
+            )
+
+        self.assertEqual(response.status, 401)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "UNAUTHORIZED")
+        self.assertNotIn(_TEST_ADMIN_TOKEN, response.body)
+        mock_create.assert_not_awaited()
+
+    async def test_register_supplier_with_invalid_secret_returns_401(self):
+        output = io.StringIO()
+        with redirect_stdout(output), patch("routes.suppliers.create_supplier", new=AsyncMock()) as mock_create:
+            response = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={},
+                    headers={"Authorization": "Bearer incorrect-test-token"},
+                ),
+                self.env,
+            )
+
+        self.assertEqual(response.status, 401)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "UNAUTHORIZED")
+        self.assertNotIn("incorrect-test-token", response.body)
+        self.assertNotIn("incorrect-test-token", output.getvalue())
+        mock_create.assert_not_awaited()
+
+    async def test_register_supplier_fails_closed_when_admin_secret_is_missing(self):
+        del self.env.SUPPLIER_ADMIN_TOKEN
+        response = await entry.route_request(
+            FakeRequest(
+                "POST",
+                "https://api.example/api/suppliers",
+                body={},
+                headers=_admin_headers(),
+            ),
+            self.env,
+        )
+        self.assertEqual(response.status, 503)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "AUTH_CONFIGURATION_ERROR")
+
+    async def test_registration_body_cannot_mark_supplier_verified(self):
+        with patch("routes.suppliers.create_supplier", new=AsyncMock()) as mock_create:
+            response = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/suppliers",
+                    body={
+                        "id": "SUP010",
+                        "beneficiaryName": "Acme Components",
+                        "accountNumber": "445566778899",
+                        "ifsc": "ICIC0005678",
+                        "isVerified": True,
+                    },
+                    headers=_admin_headers(),
+                ),
+                self.env,
+            )
+
+        self.assertEqual(response.status, 400)
+        self.assertIn("isVerified", {item["field"] for item in json.loads(response.body)["error"]["details"]})
+        mock_create.assert_not_awaited()
+
     async def test_register_supplier_success_and_masks_account(self):
         row = _sample_supplier_row(
             id="SUP010",
@@ -1178,7 +1274,8 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
             ifsc="ICIC0005678",
             is_verified=0,
         )
-        with patch("routes.suppliers.create_supplier", new=AsyncMock(return_value=row)) as mock_create:
+        output = io.StringIO()
+        with redirect_stdout(output), patch("routes.suppliers.create_supplier", new=AsyncMock(return_value=row)) as mock_create:
             res = await entry.route_request(
                 FakeRequest(
                     "POST",
@@ -1193,6 +1290,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "verifiedContactEmail": "ap@acme.example",
                         "verifiedContactPhone": "+91-9876543210",
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1204,6 +1302,8 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["accountLast4"], "8899")
         self.assertEqual(body["ifsc"], "ICIC0005678")
         self.assertFalse(body["isVerified"])
+        self.assertNotIn(_TEST_ADMIN_TOKEN, res.body)
+        self.assertNotIn(_TEST_ADMIN_TOKEN, output.getvalue())
         self.assertNotIn("445566778899", res.body)
         self.assertNotIn("accountNumber", body)
         self.assertNotIn("account_number", body)
@@ -1226,6 +1326,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "ifsc": "ICIC0005678",
                         "isVerified": False,
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1247,6 +1348,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "ifsc": "ICIC0005678",
                         "isVerified": True,
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1265,7 +1367,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_register_supplier_missing_required_fields_returns_400(self):
         res = await entry.route_request(
-            FakeRequest("POST", "https://api.example/api/suppliers", body={}),
+            FakeRequest("POST", "https://api.example/api/suppliers", body={}, headers=_admin_headers()),
             self.env,
         )
         self.assertEqual(res.status, 400)
@@ -1286,6 +1388,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                     "accountNumber": "123456789012",
                     "ifsc": "ABCD1001234",  # 5th char must be '0'
                 },
+                headers=_admin_headers(),
             ),
             self.env,
         )
@@ -1307,6 +1410,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "verifiedContactEmail": "bad-email",
                         "verifiedContactPhone": bad_phone,
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
@@ -1330,6 +1434,7 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
                         "accountNumber": "123456789012",
                         "ifsc": "ABCD0001234",
                     },
+                    headers=_admin_headers(),
                 ),
                 self.env,
             )
