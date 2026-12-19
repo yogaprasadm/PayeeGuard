@@ -1,7 +1,8 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import AppLayout from './components/AppLayout';
 import { NotificationsProvider } from './context/NotificationsContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const RegisterSupplier = lazy(() => import('./pages/RegisterSupplier'));
@@ -10,6 +11,7 @@ const VerificationResult = lazy(() => import('./pages/VerificationResult'));
 const PaymentHistory = lazy(() => import('./pages/PaymentHistory'));
 const SupplierManagement = lazy(() => import('./pages/SupplierManagement'));
 const NotificationCentre = lazy(() => import('./pages/NotificationCentre'));
+const Login = lazy(() => import('./pages/Login'));
 
 function PageLoadingFallback() {
   return (
@@ -29,26 +31,44 @@ function PageLoadingFallback() {
   );
 }
 
+function ProtectedRoutes() {
+  const { isAuthenticated } = useAuth();
+  const location = useLocation();
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
+  return (
+    <AppLayout>
+      <Suspense fallback={<PageLoadingFallback />}>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/suppliers" element={<SupplierManagement />} />
+          <Route path="/suppliers/register" element={<RegisterSupplier />} />
+          <Route path="/payments" element={<PaymentHistory />} />
+          <Route path="/payments/new" element={<SubmitPayment />} />
+          <Route path="/payments/result" element={<VerificationResult />} />
+          <Route path="/payments/:id" element={<VerificationResult />} />
+          <Route path="/notifications" element={<NotificationCentre />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </AppLayout>
+  );
+}
+
 export default function App() {
   return (
-    <NotificationsProvider>
-      <BrowserRouter>
-        <AppLayout>
+    <AuthProvider>
+      <NotificationsProvider>
+        <BrowserRouter>
           <Suspense fallback={<PageLoadingFallback />}>
             <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/suppliers" element={<SupplierManagement />} />
-              <Route path="/suppliers/register" element={<RegisterSupplier />} />
-              <Route path="/payments" element={<PaymentHistory />} />
-              <Route path="/payments/new" element={<SubmitPayment />} />
-              <Route path="/payments/result" element={<VerificationResult />} />
-              <Route path="/payments/:id" element={<VerificationResult />} />
-              <Route path="/notifications" element={<NotificationCentre />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/*" element={<ProtectedRoutes />} />
             </Routes>
           </Suspense>
-        </AppLayout>
-      </BrowserRouter>
-    </NotificationsProvider>
+        </BrowserRouter>
+      </NotificationsProvider>
+    </AuthProvider>
   );
 }

@@ -19,6 +19,7 @@ import { IS_MOCK_MODE, registerSupplier } from '../services/api';
 import { formatIfsc, maskAccountNumber } from '../utils/format';
 
 const INITIAL_FORM = {
+  supplierId: '',
   supplierName: '',
   email: '',
   contactNumber: '',
@@ -118,6 +119,7 @@ export default function RegisterSupplier() {
   const hasBothAccounts = cleanAccount.length > 0 && cleanConfirm.length > 0;
   const accountsMatch = hasBothAccounts && cleanAccount === cleanConfirm;
   const enteredFieldCount = [
+    form.supplierId,
     form.supplierName,
     form.email,
     form.contactNumber,
@@ -138,6 +140,11 @@ export default function RegisterSupplier() {
   const validate = () => {
     const nextErrors = {};
 
+    if (!form.supplierId.trim()) {
+      nextErrors.supplierId = 'Supplier ID is required.';
+    } else if (!/^[A-Za-z0-9_-]{2,64}$/.test(form.supplierId.trim())) {
+      nextErrors.supplierId = 'Use 2-64 letters, numbers, hyphen or underscore characters.';
+    }
     if (!form.supplierName.trim()) {
       nextErrors.supplierName = 'Supplier name is required.';
     }
@@ -192,12 +199,13 @@ export default function RegisterSupplier() {
     setApiError('');
 
     const payload = {
+      id: form.supplierId.trim(),
       supplierName: form.supplierName,
       beneficiaryName: form.beneficiaryName,
       accountNumber: cleanAccount,
       ifsc: cleanIfsc,
-      email: form.email,
-      contactNumber: form.contactNumber,
+      verifiedContactEmail: form.email,
+      verifiedContactPhone: form.contactNumber,
     };
 
     try {
@@ -377,7 +385,28 @@ export default function RegisterSupplier() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-5">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="supplierId" className="form-label">
+                  Supplier ID <span className="text-red-400">*</span>
+                </label>
+                <input
+                  id="supplierId"
+                  type="text"
+                  disabled={submitting}
+                  value={form.supplierId}
+                  onChange={(e) => updateField('supplierId', e.target.value)}
+                  placeholder="e.g., SUP003"
+                  aria-invalid={Boolean(errors.supplierId)}
+                  aria-describedby={errors.supplierId ? 'supplierId-error' : undefined}
+                  className={`input-field font-mono ${errors.supplierId ? 'input-error' : ''}`}
+                />
+                {errors.supplierId && (
+                  <p id="supplierId-error" className="mt-1 text-xs text-red-400">
+                    {errors.supplierId}
+                  </p>
+                )}
+              </div>
               <div>
                 <label htmlFor="supplierName" className="form-label">
                   Supplier Name <span className="text-red-400">*</span>
