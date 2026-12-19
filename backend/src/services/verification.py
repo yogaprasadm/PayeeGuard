@@ -13,6 +13,7 @@ CRITICAL SECURITY RULES:
 
 from __future__ import annotations
 
+import math
 import uuid
 from typing import Any
 
@@ -54,7 +55,10 @@ STANDARD_PROCEED_NOTE = (
 def _clamp_score(value: Any, default: float = 0.0, low: float = 0.0, high: float = 100.0) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
-    return max(low, min(high, float(value)))
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        return default
+    return max(low, min(high, numeric))
 
 
 def _run_deterministic_checks(

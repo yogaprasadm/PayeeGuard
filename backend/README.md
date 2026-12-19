@@ -210,6 +210,104 @@ Apply [schema.sql](file:///c:/PayeeGuard%20AI%20Backend/backend/schema.sql) to y
 - **Success (`200 OK`):** Returns the single masked supplier object (same shape as `POST /api/suppliers`).
 - **Status codes:** `200` OK, `400` Invalid supplier ID format, `404` Supplier not found, `405` Method not allowed, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
 
+### Payment Verification API
+
+#### `POST /api/payments/verify` — Verify a Payment Request
+
+Compares submitted payment details against the registered trusted supplier record, runs deterministic checks (existence, verification status, beneficiary name, bank account number, IFSC, duplicate invoice, historical amount spike), calls Member 3's `risk_engine.analyze_payment(...)` with sanitized inputs, stores the audit record (masked account + SHA-256 hash only), and returns a structured risk assessment.
+
+| Field | Type | Required | Validation / Notes |
+| --- | --- | --- | --- |
+| `supplierId` | `string` | Yes | 2–64 chars (`[A-Za-z0-9_-]`) |
+| `invoiceNumber` | `string` | Yes | 1–128 chars |
+| `amount` | `number` | Yes | Finite, `> 0` and `<= 1,000,000,000` (booleans rejected) |
+| `currency` | `string` | No | 3–8 uppercase letters; defaults to `"INR"` |
+| `beneficiaryName` | `string` | Yes | 2–255 chars |
+| `accountNumber` | `string` | Yes | 6–34 alphanumeric chars after stripping spaces/hyphens (must contain digits); never logged, stored raw, or returned unmasked |
+| `ifsc` | `string` | Yes | 11-character Indian IFSC format (`^[A-Z]{4}0[A-Z0-9]{6}$`), normalized to uppercase |
+| `paymentInstructions` | `string` | No | Up to 2000 chars; defaults to `""` |
+
+**Example Request**
+
+```json
+{
+  "supplierId": "SUP001",
+  "invoiceNumber": "INV-2026-101",
+  "amount": 45000,
+  "currency": "INR",
+  "beneficiaryName": "ABC Suppliers",
+  "accountNumber": "123456789012",
+  "ifsc": "ABCD0001234",
+  "paymentInstructions": "Please process the invoice."
+}
+```
+
+**Example `SAFE` Response (`200 OK`)**
+
+```json
+{
+  "verificationId": "PAY-A1B2C3D4E5F6",
+  "supplierId": "SUP001",
+  "invoiceNumber": "INV-2026-101",
+  "amount": 45000.0,
+  "currency": "INR",
+  "beneficiaryName": "ABC Suppliers",
+  "accountNumberMasked": "********9012",
+  "ifsc": "ABCD0001234",
+  "status": "SAFE",
+  "riskScore": 0,
+  "riskScoreDisclaimer": "Application risk indicator (0-100), not a scientifically calibrated probability.",
+  "flags": [],
+  "contextualRiskIndicators": [],
+  "aiExplanation": "No suspicious contextual signals detected.",
+  "recommendation": "Registered bank details match. Confirm invoice authenticity, goods/services receipt, and internal approval before paying.",
+  "requiresVerification": false,
+  "aiModuleStatus": "ok",
+  "verificationNote": "Matching bank details do not prove that an invoice is authentic. PayeeGuard AI never executes payments.",
+  "createdAt": "2026-12-19T05:45:00+00:00"
+}
+```
+
+**Example `HIGH_RISK` Response (`200 OK`)**
+
+```json
+{
+  "verificationId": "PAY-F6E5D4C3B2A1",
+  "supplierId": "SUP001",
+  "invoiceNumber": "INV-2026-102",
+  "amount": 45000.0,
+  "currency": "INR",
+  "beneficiaryName": "ABC Suppliers",
+  "accountNumberMasked": "********7777",
+  "ifsc": "HDFC0009999",
+  "status": "HIGH_RISK",
+  "riskScore": 100,
+  "riskScoreDisclaimer": "Application risk indicator (0-100), not a scientifically calibrated probability.",
+  "flags": [
+    "Bank account number mismatch",
+    "IFSC code mismatch"
+  ],
+  "contextualRiskIndicators": [
+    "Urgent payment instruction"
+  ],
+  "aiExplanation": "Critical bank detail changes were submitted with urgent payment wording.",
+  "recommendation": "Hold payment and independently verify the supplier details through a previously trusted contact channel.",
+  "requiresVerification": true,
+  "aiModuleStatus": "ok",
+  "verificationNote": "Matching bank details do not prove that an invoice is authentic. PayeeGuard AI never executes payments.",
+  "createdAt": "2026-12-19T05:46:00+00:00"
+}
+```
+
+**Status codes:** `200` OK, `400` Invalid JSON or validation error, `405` Method not allowed, `413` Body exceeds 64 KB, `500` Database/internal error, `503` Missing/invalid `HYPERDRIVE` binding.
+
+**Security & verification limitations:**
+- Deterministic bank-detail mismatches (beneficiary name, account number, IFSC) can **never** be overridden to `SAFE` by AI output.
+- If `backend/src/services/risk_engine.py` is unavailable or errors, verification degrades safely (`aiModuleStatus: "unavailable"` or `"error"`, minimum `PENDING_VERIFICATION` with `requiresVerification: true`).
+- `riskScore` is an application indicator (`0–100`), not a scientifically calibrated fraud probability.
+- Matching bank details alone never prove an invoice is authentic, and PayeeGuard AI never executes real payments.
+- When bank details change, always verify independently through a **previously trusted contact channel** (never via contact info in the incoming invoice/email).
+
 ### Example Verification Request
 
 `POST /api/payments/verify`

@@ -1069,5 +1069,240 @@ class SupplierApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(missing.body)["error"]["code"], "NOT_FOUND")
 
 
+class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.env = FakeEnv()
+        self.saved_records: list[dict] = []
+
+        async def _fake_save(env, record):
+            self.saved_records.append(record)
+            return {
+                **record,
+                "created_at": datetime(2026, 12, 19, 5, 45, 0, tzinfo=timezone.utc),
+            }
+
+        self._save_patch = patch.object(verification, "save_payment_verification", side_effect=_fake_save)
+        self._save_patch.start()
+
+    async def asyncTearDown(self):
+        self._save_patch.stop()
+        sys.modules.pop("services.risk_engine", None)
+
+    def _install_risk_engine(self, fn):
+        mod = types.ModuleType("services.risk_engine")
+        mod.analyze_payment = fn
+        sys.modules["services.risk_engine"] = mod
+
+    async def test_beneficiary_name_mismatch_cannot_be_overridden_by_ai(self):
+        async def safe_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return {"aiExplanation": "No issue found.", "aiRiskScore": 0, "recommendedAction": "Pay now."}
+
+        self._install_risk_engine(safe_ai)
+        with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
+             patch.object(
+                 verification,
+                 "get_payment_context",
+                 new=AsyncMock(return_value={"isDuplicateInvoice": False, "safeHistoryCount": 0, "averageSafeAmount": 0.0}),
+             ):
+            res = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/payments/verify",
+                    body=_sample_payment_payload(beneficiaryName="Totally Different Ltd"),
+                ),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["status"], "SUSPICIOUS")
+        self.assertGreaterEqual(body["riskScore"], 60)
+        self.assertTrue(body["requiresVerification"])
+        self.assertIn("Beneficiary name mismatch", body["flags"])
+        self.assertIn("previously trusted contact channel", body["recommendation"])
+
+    async def test_ifsc_mismatch_cannot_be_overridden_by_ai_safe_result(self):
+        async def safe_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return {"aiExplanation": "Looks fine.", "aiRiskScore": 0, "recommendedAction": "Approve."}
+
+        self._install_risk_engine(safe_ai)
+        with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
+             patch.object(
+                 verification,
+                 "get_payment_context",
+                 new=AsyncMock(return_value={"isDuplicateInvoice": False, "safeHistoryCount": 0, "averageSafeAmount": 0.0}),
+             ):
+            res = await entry.route_request(
+                FakeRequest(
+                    "POST",
+                    "https://api.example/api/payments/verify",
+                    body=_sample_payment_payload(ifsc="HDFC0009999"),
+                ),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["status"], "SUSPICIOUS")
+        self.assertGreaterEqual(body["riskScore"], 70)
+        self.assertTrue(body["requiresVerification"])
+        self.assertIn("IFSC code mismatch", body["flags"])
+        self.assertNotIn("Approve", body["recommendation"])
+
+    async def test_unverified_supplier_never_returns_safe(self):
+        async def safe_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return {"aiExplanation": "Everything matches.", "aiRiskScore": 0, "recommendedAction": "Proceed."}
+
+        self._install_risk_engine(safe_ai)
+        with patch.object(
+            verification,
+            "get_supplier_by_id",
+            new=AsyncMock(return_value=_sample_supplier_row(is_verified=0)),
+        ), patch.object(
+            verification,
+            "get_payment_context",
+            new=AsyncMock(return_value={"isDuplicateInvoice": False, "safeHistoryCount": 0, "averageSafeAmount": 0.0}),
+        ):
+            res = await entry.route_request(
+                FakeRequest("POST", "https://api.example/api/payments/verify", body=_sample_payment_payload()),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["status"], "PENDING_VERIFICATION")
+        self.assertGreaterEqual(body["riskScore"], 60)
+        self.assertTrue(body["requiresVerification"])
+        self.assertIn("Supplier bank details are not yet verified", body["flags"])
+
+    async def test_non_finite_ai_scores_are_clamped_safely(self):
+        async def nan_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return {"aiExplanation": "Corrupted score.", "riskContribution": float("nan"), "aiRiskScore": float("inf")}
+
+        self._install_risk_engine(nan_ai)
+        with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
+             patch.object(
+                 verification,
+                 "get_payment_context",
+                 new=AsyncMock(return_value={"isDuplicateInvoice": False, "safeHistoryCount": 0, "averageSafeAmount": 0.0}),
+             ):
+            res = await entry.route_request(
+                FakeRequest("POST", "https://api.example/api/payments/verify", body=_sample_payment_payload()),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        body = json.loads(res.body)
+        self.assertEqual(body["riskScore"], 0)
+        self.assertEqual(body["status"], "SAFE")
+
+    async def test_verify_payment_validation_errors_return_400(self):
+        missing = await entry.route_request(
+            FakeRequest("POST", "https://api.example/api/payments/verify", body={}),
+            self.env,
+        )
+        self.assertEqual(missing.status, 400)
+        missing_fields = {item["field"] for item in json.loads(missing.body)["error"]["details"]}
+        self.assertTrue(
+            {"supplierId", "invoiceNumber", "amount", "beneficiaryName", "accountNumber", "ifsc"}.issubset(
+                missing_fields
+            )
+        )
+
+        for bad_payload, expected_field in (
+            (_sample_payment_payload(amount=0), "amount"),
+            (_sample_payment_payload(amount=-500), "amount"),
+            (_sample_payment_payload(ifsc="BADIFSC"), "ifsc"),
+            (_sample_payment_payload(accountNumber="123"), "accountNumber"),
+            (_sample_payment_payload(accountNumber="------"), "accountNumber"),
+        ):
+            res = await entry.route_request(
+                FakeRequest("POST", "https://api.example/api/payments/verify", body=bad_payload),
+                self.env,
+            )
+            self.assertEqual(res.status, 400)
+            fields = {item["field"] for item in json.loads(res.body)["error"]["details"]}
+            self.assertIn(expected_field, fields)
+
+    async def test_verify_payment_persists_expected_schema_fields_safely(self):
+        async def ok_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return {
+                "aiExplanation": "Contextual check complete.",
+                "contextualRiskIndicators": ["Routine payment"],
+                "riskContribution": 0,
+                "recommendedAction": "Proceed with standard approval.",
+            }
+
+        self._install_risk_engine(ok_ai)
+        with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
+             patch.object(
+                 verification,
+                 "get_payment_context",
+                 new=AsyncMock(return_value={"isDuplicateInvoice": False, "safeHistoryCount": 0, "averageSafeAmount": 0.0}),
+             ):
+            res = await entry.route_request(
+                FakeRequest("POST", "https://api.example/api/payments/verify", body=_sample_payment_payload(currency="inr")),
+                self.env,
+            )
+
+        self.assertEqual(res.status, 200)
+        self.assertEqual(len(self.saved_records), 1)
+        stored = self.saved_records[0]
+        expected_keys = {
+            "id",
+            "supplierId",
+            "registeredSupplierId",
+            "invoiceNumber",
+            "amount",
+            "currency",
+            "submittedBeneficiaryName",
+            "submittedAccountNumberMasked",
+            "submittedAccountHash",
+            "submittedIfsc",
+            "status",
+            "riskScore",
+            "flags",
+            "contextualRiskIndicators",
+            "aiExplanation",
+            "recommendation",
+            "requiresVerification",
+            "aiModuleStatus",
+            "verificationNote",
+        }
+        self.assertTrue(expected_keys.issubset(stored.keys()))
+        self.assertEqual(stored["currency"], "INR")
+        self.assertEqual(stored["submittedAccountNumberMasked"], "********9012")
+        self.assertEqual(len(stored["submittedAccountHash"]), 64)
+        self.assertNotIn("123456789012", json.dumps(stored))
+        self.assertNotIn("123456789012", res.body)
+
+    async def test_verify_payment_database_errors_are_sanitized(self):
+        with patch.object(
+            verification,
+            "get_supplier_by_id",
+            new=AsyncMock(side_effect=database.DatabaseError("Unable to retrieve supplier from database.")),
+        ):
+            res_500 = await entry.route_request(
+                FakeRequest("POST", "https://api.example/api/payments/verify", body=_sample_payment_payload()),
+                self.env,
+            )
+        self.assertEqual(res_500.status, 500)
+        self.assertEqual(json.loads(res_500.body)["error"]["code"], "DATABASE_ERROR")
+        self.assertNotIn("test_password_never_exposed", res_500.body)
+
+        no_hd = FakeEnv(with_hyperdrive=False)
+        with patch.object(
+            verification,
+            "get_supplier_by_id",
+            new=AsyncMock(side_effect=database.DatabaseConfigError("HYPERDRIVE binding is not configured.")),
+        ):
+            res_503 = await entry.route_request(
+                FakeRequest("POST", "https://api.example/api/payments/verify", body=_sample_payment_payload()),
+                no_hd,
+            )
+        self.assertEqual(res_503.status, 503)
+        self.assertEqual(json.loads(res_503.body)["error"]["code"], "DATABASE_CONFIG_ERROR")
+
+
 if __name__ == "__main__":
     unittest.main()
