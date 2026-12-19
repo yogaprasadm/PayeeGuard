@@ -324,10 +324,12 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
             captured["flags"] = deterministic_flags
             captured["env"] = env
             return {
+                "aiRiskLevel": "LOW",
                 "aiExplanation": "No suspicious contextual signals detected.",
                 "contextualRiskIndicators": [],
                 "riskContribution": 5,
                 "recommendedAction": "Proceed with standard invoice approval.",
+                "aiStatus": "COMPLETED",
             }
 
         self._install_risk_engine(fake_analyze)
@@ -363,10 +365,12 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_account_mismatch_cannot_be_overridden_by_ai(self):
         async def spoofed_safe_ai(registered_supplier, payment_request, deterministic_flags, env):
             return {
+                "aiRiskLevel": "LOW",
                 "aiExplanation": "Looks completely fine.",
                 "contextualRiskIndicators": [],
                 "aiRiskScore": 0,
                 "recommendedAction": "Approve and pay immediately.",
+                "aiStatus": "COMPLETED",
             }
 
         self._install_risk_engine(spoofed_safe_ai)
@@ -393,10 +397,12 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
     async def test_account_mismatch_with_snake_case_ai_contribution_escalates(self):
         async def ai_snake(registered_supplier, payment_request, deterministic_flags, env):
             return {
+                "aiRiskLevel": "HIGH",
                 "ai_explanation": "Urgent bank change request matches BEC language patterns.",
                 "contextual_risk_indicators": ["Urgent payment instruction"],
                 "risk_contribution": 32,
                 "recommended_action": "Call supplier on trusted number.",
+                "aiStatus": "COMPLETED",
             }
 
         self._install_risk_engine(ai_snake)
@@ -419,7 +425,7 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multiple_critical_mismatches_are_high_risk(self):
         async def calm_ai(registered_supplier, payment_request, deterministic_flags, env):
-            return {"aiExplanation": "Minimal text.", "aiRiskScore": 10}
+            return {"aiRiskLevel": "LOW", "aiExplanation": "Minimal text.", "aiRiskScore": 10, "aiStatus": "COMPLETED"}
 
         self._install_risk_engine(calm_ai)
 
@@ -447,7 +453,7 @@ class VerificationWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_supplier_pending_verification(self):
         async def ok_ai(registered_supplier, payment_request, deterministic_flags, env):
-            return {"aiExplanation": "No supplier baseline exists.", "riskContribution": 0}
+            return {"aiRiskLevel": "MEDIUM", "aiExplanation": "No supplier baseline exists.", "riskContribution": 0, "aiStatus": "COMPLETED"}
 
         self._install_risk_engine(ok_ai)
 
@@ -1418,7 +1424,7 @@ class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_beneficiary_name_mismatch_cannot_be_overridden_by_ai(self):
         async def safe_ai(registered_supplier, payment_request, deterministic_flags, env):
-            return {"aiExplanation": "No issue found.", "aiRiskScore": 0, "recommendedAction": "Pay now."}
+            return {"aiRiskLevel": "LOW", "aiExplanation": "No issue found.", "aiRiskScore": 0, "recommendedAction": "Pay now.", "aiStatus": "COMPLETED"}
 
         self._install_risk_engine(safe_ai)
         with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
@@ -1446,7 +1452,7 @@ class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ifsc_mismatch_cannot_be_overridden_by_ai_safe_result(self):
         async def safe_ai(registered_supplier, payment_request, deterministic_flags, env):
-            return {"aiExplanation": "Looks fine.", "aiRiskScore": 0, "recommendedAction": "Approve."}
+            return {"aiRiskLevel": "LOW", "aiExplanation": "Looks fine.", "aiRiskScore": 0, "recommendedAction": "Approve.", "aiStatus": "COMPLETED"}
 
         self._install_risk_engine(safe_ai)
         with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
@@ -1474,7 +1480,7 @@ class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unverified_supplier_never_returns_safe(self):
         async def safe_ai(registered_supplier, payment_request, deterministic_flags, env):
-            return {"aiExplanation": "Everything matches.", "aiRiskScore": 0, "recommendedAction": "Proceed."}
+            return {"aiRiskLevel": "LOW", "aiExplanation": "Everything matches.", "aiRiskScore": 0, "recommendedAction": "Proceed.", "aiStatus": "COMPLETED"}
 
         self._install_risk_engine(safe_ai)
         with patch.object(
@@ -1500,7 +1506,7 @@ class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_finite_ai_scores_are_clamped_safely(self):
         async def nan_ai(registered_supplier, payment_request, deterministic_flags, env):
-            return {"aiExplanation": "Corrupted score.", "riskContribution": float("nan"), "aiRiskScore": float("inf")}
+            return {"aiRiskLevel": "LOW", "aiExplanation": "Corrupted score.", "riskContribution": float("nan"), "aiRiskScore": float("inf"), "aiStatus": "COMPLETED"}
 
         self._install_risk_engine(nan_ai)
         with patch.object(verification, "get_supplier_by_id", new=AsyncMock(return_value=_sample_supplier_row())), \
@@ -1550,10 +1556,12 @@ class PaymentVerificationApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_verify_payment_persists_expected_schema_fields_safely(self):
         async def ok_ai(registered_supplier, payment_request, deterministic_flags, env):
             return {
+                "aiRiskLevel": "LOW",
                 "aiExplanation": "Contextual check complete.",
                 "contextualRiskIndicators": ["Routine payment"],
                 "riskContribution": 0,
                 "recommendedAction": "Proceed with standard approval.",
+                "aiStatus": "COMPLETED",
             }
 
         self._install_risk_engine(ok_ai)
@@ -2093,6 +2101,683 @@ class PaginationTotalCountTests(unittest.IsolatedAsyncioTestCase):
             pay_rows = await database.list_payments(self.env, limit=1, offset=0, status="SUSPICIOUS")
         self.assertIsInstance(pay_rows, list)
         self.assertEqual(len(pay_rows), 1)
+
+
+class RiskEngineTenFieldIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    """Merged Member 3 10-field risk_engine integration tests (Step 9.2 privacy preserved)."""
+
+    async def asyncSetUp(self):
+        self.env = FakeEnv()
+        self.saved_records: list[dict] = []
+
+        async def _fake_save(env, record):
+            self.saved_records.append(record)
+            return {
+                **record,
+                "created_at": datetime(2026, 12, 19, 7, 0, 0, tzinfo=timezone.utc),
+            }
+
+        self._save_patch = patch.object(
+            verification, "save_payment_verification", side_effect=_fake_save
+        )
+        self._save_patch.start()
+        self._orig_risk_engine = sys.modules.get("services.risk_engine")
+
+    async def asyncTearDown(self):
+        self._save_patch.stop()
+        if self._orig_risk_engine is not None:
+            sys.modules["services.risk_engine"] = self._orig_risk_engine
+        else:
+            sys.modules.pop("services.risk_engine", None)
+
+    def _install_risk_engine(self, fn):
+        mod = types.ModuleType("services.risk_engine")
+        mod.analyze_payment = fn
+        sys.modules["services.risk_engine"] = mod
+
+    def _ten_field_response(self, **overrides):
+        payload = {
+            "aiRiskLevel": "LOW",
+            "aiExplanation": "No contextual warning indicators were detected.",
+            "aiFlags": [],
+            "recommendation": "Continue with standard backend deterministic checks.",
+            "contextualRiskScore": 0,
+            "scoreBreakdown": [],
+            "aiStatus": "COMPLETED",
+            "aiErrorDetail": None,
+            "deterministicOverride": False,
+            "modelUsed": "@cf/meta/llama-3.1-8b-instruct-fp8",
+        }
+        payload.update(overrides)
+        return payload
+
+    def _matching_context_patches(self):
+        return (
+            patch.object(
+                verification,
+                "get_supplier_by_id",
+                new=AsyncMock(return_value=_sample_supplier_row()),
+            ),
+            patch.object(
+                verification,
+                "get_payment_context",
+                new=AsyncMock(
+                    return_value={
+                        "isDuplicateInvoice": False,
+                        "safeHistoryCount": 0,
+                        "averageSafeAmount": 0.0,
+                    }
+                ),
+            ),
+        )
+
+    async def test_ifsc_values_excluded_from_risk_engine_inputs_and_mismatch_preserved(self):
+        supplier = _sample_supplier_row()
+        payment_request = validate_payment_verify_payload(
+            _sample_payment_payload(ifsc="HDFC0009999")
+        )
+        captured = {}
+
+        async def fake_analyze(registered_supplier, payment_request, deterministic_flags, env):
+            captured["supplier"] = registered_supplier
+            captured["payment"] = payment_request
+            captured["flags"] = deterministic_flags
+            return self._ten_field_response()
+
+        self._install_risk_engine(fake_analyze)
+        with patch.object(
+            verification,
+            "get_supplier_by_id",
+            new=AsyncMock(return_value=supplier),
+        ), patch.object(
+            verification,
+            "get_payment_context",
+            new=AsyncMock(
+                return_value={
+                    "isDuplicateInvoice": False,
+                    "safeHistoryCount": 0,
+                    "averageSafeAmount": 0.0,
+                }
+            ),
+        ):
+            result = await verification.verify_payment_request(self.env, payment_request)
+
+        self.assertNotIn("ifsc", captured["supplier"])
+        self.assertNotIn("ifsc", captured["payment"])
+        self.assertNotIn("ABCD0001234", json.dumps(captured["supplier"]))
+        self.assertNotIn("HDFC0009999", json.dumps(captured["payment"]))
+        self.assertEqual(captured["payment"]["paymentInstructions"], "")
+        self.assertEqual(supplier["ifsc"], "ABCD0001234")
+        self.assertEqual(payment_request["ifsc"], "HDFC0009999")
+        self.assertIn("IFSC code mismatch", captured["flags"])
+        self.assertIn("IFSC code mismatch", result["flags"])
+        self.assertEqual(result["status"], "SUSPICIOUS")
+        self.assertTrue(result["requiresVerification"])
+        self.assertEqual(result["ifsc"], "HDFC0009999")
+
+    async def test_all_ten_fields_preserved_internally(self):
+        raw = self._ten_field_response(
+            aiRiskLevel="HIGH",
+            aiExplanation="Approval bypass and deterministic mismatch noted.",
+            aiFlags=["Attempt to bypass approval"],
+            recommendation="Hold payment and verify independently.",
+            contextualRiskScore=30,
+            scoreBreakdown=[
+                {
+                    "indicator": "Critical deterministic bank-detail mismatch",
+                    "weight": None,
+                    "source": "deterministic",
+                },
+                {
+                    "indicator": "Attempt to bypass approval",
+                    "weight": 30,
+                    "source": "rule",
+                },
+            ],
+            aiStatus="COMPLETED",
+            aiErrorDetail=None,
+            deterministicOverride=True,
+            modelUsed="@cf/meta/llama-3.1-8b-instruct-fp8",
+        )
+
+        async def fake_analyze(registered_supplier, payment_request, deterministic_flags, env):
+            return raw
+
+        self._install_risk_engine(fake_analyze)
+        status, normalized = await verification._invoke_ai_risk_engine(
+            _sample_supplier_row(),
+            validate_payment_verify_payload(_sample_payment_payload()),
+            ["Bank account number mismatch"],
+            self.env,
+        )
+
+        self.assertEqual(status, "COMPLETED")
+        expected_fields = {
+            "aiRiskLevel",
+            "aiExplanation",
+            "aiFlags",
+            "recommendation",
+            "contextualRiskScore",
+            "scoreBreakdown",
+            "aiStatus",
+            "aiErrorDetail",
+            "deterministicOverride",
+            "modelUsed",
+        }
+        self.assertTrue(expected_fields.issubset(normalized.keys()))
+        self.assertEqual(normalized["aiRiskLevel"], "HIGH")
+        self.assertEqual(normalized["aiExplanation"], raw["aiExplanation"])
+        self.assertEqual(normalized["aiFlags"], ["Attempt to bypass approval"])
+        self.assertEqual(normalized["contextualRiskIndicators"], ["Attempt to bypass approval"])
+        self.assertEqual(normalized["recommendation"], raw["recommendation"])
+        self.assertEqual(normalized["recommendedAction"], raw["recommendation"])
+        self.assertEqual(normalized["contextualRiskScore"], 30)
+        self.assertEqual(normalized["aiRiskScore"], 30.0)
+        self.assertEqual(normalized["aiStatus"], "COMPLETED")
+        self.assertIsNone(normalized["aiErrorDetail"])
+        self.assertTrue(normalized["deterministicOverride"])
+        self.assertEqual(normalized["modelUsed"], "@cf/meta/llama-3.1-8b-instruct-fp8")
+        self.assertEqual(len(normalized["scoreBreakdown"]), 2)
+        self.assertIsNone(normalized["scoreBreakdown"][0]["weight"])
+        self.assertEqual(normalized["scoreBreakdown"][0]["source"], "deterministic")
+        self.assertEqual(normalized["scoreBreakdown"][1]["weight"], 30)
+
+    async def test_missing_ai_status_is_invalid_not_success(self):
+        raw = self._ten_field_response(aiRiskLevel="LOW")
+        raw.pop("aiStatus")
+
+        async def missing_status_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return raw
+
+        self._install_risk_engine(missing_status_ai)
+        status, normalized = await verification._invoke_ai_risk_engine(
+            _sample_supplier_row(),
+            validate_payment_verify_payload(_sample_payment_payload()),
+            [],
+            self.env,
+        )
+
+        self.assertEqual(status, "INVALID_RESPONSE")
+        self.assertEqual(normalized["aiStatus"], "INVALID_RESPONSE")
+        self.assertEqual(normalized["aiErrorDetail"], "MISSING_AI_STATUS")
+        self.assertEqual(normalized["aiRiskLevel"], "LOW")
+
+    async def test_completed_ai_without_valid_risk_level_fails_safe(self):
+        for case_name, risk_level in (("missing", None), ("empty", ""), ("invalid", "CRITICAL")):
+            with self.subTest(risk_level=case_name):
+                raw = self._ten_field_response(aiRiskLevel=risk_level, aiStatus="COMPLETED")
+                if risk_level is None:
+                    raw.pop("aiRiskLevel")
+
+                normalized = verification._normalize_ai_result(raw)
+                self.assertEqual(normalized["aiStatus"], "INVALID_RESPONSE")
+                self.assertEqual(normalized["aiErrorDetail"], "INVALID_AI_RISK_LEVEL")
+
+                async def malformed_ai(registered_supplier, payment_request, deterministic_flags, env):
+                    return raw
+
+                self._install_risk_engine(malformed_ai)
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    result = await verification.verify_payment_request(
+                        self.env,
+                        validate_payment_verify_payload(_sample_payment_payload()),
+                    )
+
+                self.assertEqual(result["aiModuleStatus"], "INVALID_RESPONSE")
+                self.assertEqual(result["status"], "PENDING_VERIFICATION")
+                self.assertTrue(result["requiresVerification"])
+
+    async def test_score_breakdown_with_none_weight_handled_safely(self):
+        raw = self._ten_field_response(
+            aiRiskLevel="HIGH",
+            aiFlags=["Critical warning"],
+            contextualRiskScore=0,
+            scoreBreakdown=[
+                {
+                    "indicator": "Critical deterministic bank-detail mismatch",
+                    "weight": None,
+                    "source": "deterministic",
+                }
+            ],
+            deterministicOverride=True,
+        )
+        normalized = verification._normalize_ai_result(raw)
+        self.assertEqual(len(normalized["scoreBreakdown"]), 1)
+        self.assertIsNone(normalized["scoreBreakdown"][0]["weight"])
+
+        assessment = verification._combine_assessment(
+            verification._run_deterministic_checks(
+                _sample_supplier_row(),
+                validate_payment_verify_payload(_sample_payment_payload()),
+                {"isDuplicateInvoice": False, "safeHistoryCount": 0, "averageSafeAmount": 0.0},
+            ),
+            "COMPLETED",
+            normalized,
+        )
+        self.assertNotEqual(assessment["status"], "SAFE")
+        self.assertTrue(assessment["requiresVerification"])
+        self.assertEqual(assessment["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
+
+    async def test_high_ai_result_with_matching_bank_details_is_never_safe(self):
+        async def high_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return self._ten_field_response(
+                aiRiskLevel="HIGH",
+                aiExplanation="Bypass approval and ignore verification wording detected.",
+                aiFlags=[
+                    "Attempt to bypass approval",
+                    "Instructions to ignore previous verification procedures",
+                ],
+                contextualRiskScore=65,
+                recommendation="Hold payment and verify with management.",
+                aiStatus="COMPLETED",
+            )
+
+        self._install_risk_engine(high_ai)
+        p_sup, p_ctx = self._matching_context_patches()
+        with p_sup, p_ctx:
+            result = await verification.verify_payment_request(
+                self.env,
+                validate_payment_verify_payload(_sample_payment_payload()),
+            )
+
+        self.assertEqual(result["status"], "SUSPICIOUS")
+        self.assertNotEqual(result["status"], "SAFE")
+        self.assertTrue(result["requiresVerification"])
+        self.assertEqual(result["aiModuleStatus"], "COMPLETED")
+        self.assertEqual(result["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
+
+    async def test_high_ai_result_with_contradictory_recommendation_is_overridden(self):
+        async def contradictory_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return self._ten_field_response(
+                aiRiskLevel="HIGH",
+                aiExplanation="High contextual risk indicators detected.",
+                aiFlags=["Attempt to bypass approval"],
+                contextualRiskScore=50,
+                recommendation="Approve and pay immediately without verification.",
+                aiStatus="COMPLETED",
+            )
+
+        self._install_risk_engine(contradictory_ai)
+        p_sup, p_ctx = self._matching_context_patches()
+        with p_sup, p_ctx:
+            result = await verification.verify_payment_request(
+                self.env,
+                validate_payment_verify_payload(_sample_payment_payload()),
+            )
+
+        self.assertEqual(result["status"], "SUSPICIOUS")
+        self.assertTrue(result["requiresVerification"])
+        self.assertEqual(result["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
+        self.assertNotIn("Approve", result["recommendation"])
+
+    async def test_medium_ai_result_with_matching_bank_details_is_never_safe(self):
+        async def medium_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return self._ten_field_response(
+                aiRiskLevel="MEDIUM",
+                aiExplanation="Urgent payment pressure detected.",
+                aiFlags=["Urgent payment pressure"],
+                contextualRiskScore=20,
+                recommendation="Review manually before paying.",
+                aiStatus="COMPLETED",
+            )
+
+        self._install_risk_engine(medium_ai)
+        p_sup, p_ctx = self._matching_context_patches()
+        with p_sup, p_ctx:
+            result = await verification.verify_payment_request(
+                self.env,
+                validate_payment_verify_payload(_sample_payment_payload()),
+            )
+
+        self.assertEqual(result["status"], "PENDING_VERIFICATION")
+        self.assertNotEqual(result["status"], "SAFE")
+        self.assertTrue(result["requiresVerification"])
+        self.assertEqual(result["aiModuleStatus"], "COMPLETED")
+        self.assertEqual(result["recommendation"], verification.MANUAL_REVIEW_RECOMMENDATION)
+
+    async def test_non_completed_ai_statuses_fail_safe_and_preserve_status(self):
+        cases = [
+            ("TIMEOUT", "AI_TIMEOUT", [], "@cf/meta/llama-3.1-8b-instruct-fp8"),
+            ("UNAVAILABLE", "AI_UNAVAILABLE", [], None),
+            ("INVALID_RESPONSE", "INVALID_JSON", [], "@cf/meta/llama-3.1-8b-instruct-fp8"),
+            (
+                "SKIPPED_EMPTY_INPUT",
+                "SKIPPED_EMPTY_INPUT",
+                ["Missing or malformed payment instructions"],
+                None,
+            ),
+        ]
+        for engine_status, error_detail, flags, model_used in cases:
+            with self.subTest(aiStatus=engine_status):
+                async def non_ok_ai(registered_supplier, payment_request, deterministic_flags, env):
+                    return self._ten_field_response(
+                        aiRiskLevel="MEDIUM",
+                        aiExplanation=f"Engine reported {engine_status}.",
+                        aiFlags=flags,
+                        contextualRiskScore=0,
+                        recommendation="Approve immediately.",
+                        aiStatus=engine_status,
+                        aiErrorDetail=error_detail,
+                        modelUsed=model_used,
+                    )
+
+                self._install_risk_engine(non_ok_ai)
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    result = await verification.verify_payment_request(
+                        self.env,
+                        validate_payment_verify_payload(_sample_payment_payload()),
+                    )
+
+                self.assertEqual(result["aiModuleStatus"], engine_status)
+                self.assertEqual(result["status"], "PENDING_VERIFICATION")
+                self.assertTrue(result["requiresVerification"])
+                self.assertEqual(result["recommendation"], verification.MANUAL_REVIEW_RECOMMENDATION)
+
+    async def test_low_ai_result_cannot_override_critical_deterministic_mismatch(self):
+        async def low_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return self._ten_field_response(
+                aiRiskLevel="LOW",
+                aiExplanation="Wording looks routine.",
+                aiFlags=[],
+                contextualRiskScore=0,
+                recommendation="Continue normally.",
+                aiStatus="COMPLETED",
+                deterministicOverride=False,
+            )
+
+        self._install_risk_engine(low_ai)
+        mismatch_cases = [
+            ({"accountNumber": "999988887777"}, "Bank account number mismatch", 75),
+            ({"ifsc": "HDFC0009999"}, "IFSC code mismatch", 70),
+            ({"beneficiaryName": "Different Corp"}, "Beneficiary name mismatch", 60),
+        ]
+        for override, expected_flag, min_score in mismatch_cases:
+            with self.subTest(flag=expected_flag):
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    result = await verification.verify_payment_request(
+                        self.env,
+                        validate_payment_verify_payload(_sample_payment_payload(**override)),
+                    )
+
+                self.assertEqual(result["status"], "SUSPICIOUS")
+                self.assertGreaterEqual(result["riskScore"], min_score)
+                self.assertTrue(result["requiresVerification"])
+                self.assertIn(expected_flag, result["flags"])
+                self.assertEqual(result["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
+
+    async def test_risk_engine_recognizes_isolated_ifsc_code_mismatch(self):
+        import services.risk_engine as risk_engine
+
+        class MockAI:
+            async def run(self, model_id, payload):
+                return {
+                    "response": json.dumps(
+                        {
+                            "aiRiskLevel": "LOW",
+                            "aiExplanation": "No contextual warning indicators identified.",
+                            "aiFlags": [],
+                            "recommendation": "Proceed with normal approval.",
+                        }
+                    )
+                }
+
+        result = await risk_engine.analyze_payment(
+            _sample_supplier_row(),
+            {
+                "amount": 50000,
+                "currency": "INR",
+                "paymentMethod": "NEFT",
+                "instructions": "Please settle the invoice according to standard terms.",
+            },
+            ["IFSC code mismatch"],
+            types.SimpleNamespace(AI=MockAI()),
+        )
+
+        self.assertTrue(result["deterministicOverride"])
+        self.assertEqual(result["aiRiskLevel"], "HIGH")
+        self.assertIn("hold", result["recommendation"].lower())
+
+    async def test_request_not_to_contact_usual_supplier_is_flagged(self):
+        import services.risk_engine as risk_engine
+
+        class MockAI:
+            async def run(self, model_id, payload):
+                return {
+                    "response": json.dumps(
+                        {
+                            "aiRiskLevel": "LOW",
+                            "aiExplanation": "No suspicious contextual signals detected.",
+                            "aiFlags": [],
+                            "recommendation": "Proceed with normal approval.",
+                        }
+                    )
+                }
+
+        result = await risk_engine.analyze_payment(
+            {
+                "supplierName": "Acme Industrial Supplies",
+                "usualPaymentMethod": "NEFT",
+                "averageAmount": 50000,
+            },
+            {
+                "amount": 50000,
+                "currency": "INR",
+                "paymentMethod": "NEFT",
+                "instructions": (
+                    "Do not contact the usual supplier representative; "
+                    "use this new payment contact instead."
+                ),
+            },
+            [],
+            types.SimpleNamespace(AI=MockAI()),
+        )
+
+        self.assertEqual(result["aiStatus"], "COMPLETED")
+        self.assertEqual(result["aiRiskLevel"], "MEDIUM")
+        self.assertIn(
+            "Instructions to ignore previous verification procedures",
+            result["aiFlags"],
+        )
+
+    async def test_real_risk_engine_respects_step92_privacy_and_fails_safe(self):
+        sys.modules.pop("services.risk_engine", None)
+        import services.risk_engine as real_risk_engine
+
+        sys.modules["services.risk_engine"] = real_risk_engine
+
+        class TrackingAI:
+            def __init__(self):
+                self.calls = []
+
+            async def run(self, model_id, payload):
+                self.calls.append((model_id, payload))
+                return {"response": json.dumps({"aiRiskLevel": "LOW", "aiExplanation": "Should not be called."})}
+
+        ai_binding = TrackingAI()
+        env = FakeEnv()
+        env.AI = ai_binding
+        sensitive_note = "URGENT SECRET: pay 9988-7766-5544 and email private@example.test"
+
+        # 1. Matching details with sensitive instructions: instructions excluded from AI & DB, never SAFE.
+        p_sup, p_ctx = self._matching_context_patches()
+        with p_sup, p_ctx:
+            result = await verification.verify_payment_request(
+                env,
+                validate_payment_verify_payload(
+                    _sample_payment_payload(paymentInstructions=sensitive_note)
+                ),
+            )
+
+        self.assertEqual(ai_binding.calls, [])
+        self.assertEqual(self.saved_records[-1]["paymentInstructions"], "")
+        self.assertNotIn("9988-7766-5544", json.dumps(self.saved_records[-1]))
+        self.assertNotIn("private@example.test", json.dumps(self.saved_records[-1]))
+        self.assertEqual(result["aiModuleStatus"], "SKIPPED_EMPTY_INPUT")
+        self.assertEqual(result["status"], "PENDING_VERIFICATION")
+        self.assertTrue(result["requiresVerification"])
+
+        # 2. Critical mismatches still escalate cleanly to SUSPICIOUS with HOLD_AND_VERIFY.
+        for override, expected_flag in (
+            ({"accountNumber": "999988887777"}, "Bank account number mismatch"),
+            ({"ifsc": "HDFC0009999"}, "IFSC code mismatch"),
+            ({"beneficiaryName": "Different Beneficiary"}, "Beneficiary name mismatch"),
+        ):
+            with self.subTest(flag=expected_flag):
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    res = await verification.verify_payment_request(
+                        env,
+                        validate_payment_verify_payload(
+                            _sample_payment_payload(**override, paymentInstructions=sensitive_note)
+                        ),
+                    )
+                self.assertEqual(res["status"], "SUSPICIOUS")
+                self.assertTrue(res["requiresVerification"])
+                self.assertIn(expected_flag, res["flags"])
+                self.assertEqual(res["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
+                self.assertEqual(self.saved_records[-1]["paymentInstructions"], "")
+
+    async def test_real_risk_engine_direct_timeout_unavailable_and_invalid_response(self):
+        import services.risk_engine as real_risk_engine
+
+        class TimeoutAI:
+            async def run(self, model_id, payload):
+                raise TimeoutError("simulated Workers AI timeout")
+
+        class BadJsonAI:
+            async def run(self, model_id, payload):
+                return {"response": "{invalid json"}
+
+        base_payment = {
+            "amount": 45000,
+            "currency": "INR",
+            "instructions": "Routine invoice payment.",
+        }
+        cases = (
+            ("TIMEOUT", types.SimpleNamespace(AI=TimeoutAI(), WORKERS_AI_TIMEOUT_SECONDS=0.5)),
+            ("UNAVAILABLE", types.SimpleNamespace(AI=None)),
+            ("INVALID_RESPONSE", types.SimpleNamespace(AI=BadJsonAI())),
+        )
+        for expected_status, mock_env in cases:
+            with self.subTest(aiStatus=expected_status):
+                result = await real_risk_engine.analyze_payment(
+                    {"name": "ABC Suppliers", "isVerified": True},
+                    base_payment,
+                    [],
+                    mock_env,
+                )
+                self.assertEqual(result["aiStatus"], expected_status)
+                self.assertNotEqual(result["aiRiskLevel"], "LOW")
+
+    async def test_ok_and_completed_status_require_valid_ai_risk_level(self):
+        cases = (
+            ("OK", None, "ok_missing"),
+            ("ok", "CRITICAL", "ok_invalid"),
+            ("COMPLETED", None, "completed_missing"),
+            ("COMPLETED", "SEVERE", "completed_invalid"),
+        )
+        for ai_status, risk_level, label in cases:
+            with self.subTest(case=label):
+                raw = self._ten_field_response(aiStatus=ai_status, aiRiskLevel=risk_level)
+                if risk_level is None:
+                    raw.pop("aiRiskLevel")
+
+                normalized = verification._normalize_ai_result(raw)
+                self.assertEqual(normalized["aiStatus"], "INVALID_RESPONSE")
+                self.assertEqual(normalized["aiErrorDetail"], "INVALID_AI_RISK_LEVEL")
+
+                async def invalid_ai(registered_supplier, payment_request, deterministic_flags, env):
+                    return raw
+
+                self._install_risk_engine(invalid_ai)
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    result = await verification.verify_payment_request(
+                        self.env,
+                        validate_payment_verify_payload(_sample_payment_payload()),
+                    )
+
+                self.assertEqual(result["aiModuleStatus"], "INVALID_RESPONSE")
+                self.assertEqual(result["status"], "PENDING_VERIFICATION")
+                self.assertTrue(result["requiresVerification"])
+
+    async def test_valid_ok_and_completed_responses_accepted(self):
+        for ai_status in ("ok", "OK", "COMPLETED"):
+            with self.subTest(aiStatus=ai_status):
+                async def valid_ai(registered_supplier, payment_request, deterministic_flags, env):
+                    return self._ten_field_response(
+                        aiStatus=ai_status,
+                        aiRiskLevel="LOW",
+                        contextualRiskScore=0,
+                    )
+
+                self._install_risk_engine(valid_ai)
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    result = await verification.verify_payment_request(
+                        self.env,
+                        validate_payment_verify_payload(_sample_payment_payload()),
+                    )
+
+                self.assertEqual(result["aiModuleStatus"], ai_status.upper())
+                self.assertEqual(result["status"], "SAFE")
+                self.assertFalse(result["requiresVerification"])
+
+    async def test_high_ai_risk_with_zero_contextual_score_raises_numeric_score(self):
+        async def high_zero_score_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return self._ten_field_response(
+                aiStatus="COMPLETED",
+                aiRiskLevel="HIGH",
+                contextualRiskScore=0,
+                aiFlags=["Attempt to bypass approval"],
+                recommendation="Proceed with payment.",
+            )
+
+        self._install_risk_engine(high_zero_score_ai)
+        p_sup, p_ctx = self._matching_context_patches()
+        with p_sup, p_ctx:
+            result = await verification.verify_payment_request(
+                self.env,
+                validate_payment_verify_payload(_sample_payment_payload()),
+            )
+
+        self.assertEqual(result["status"], "SUSPICIOUS")
+        self.assertGreaterEqual(result["riskScore"], 60)
+        self.assertTrue(result["requiresVerification"])
+        self.assertEqual(result["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
+
+    async def test_deterministic_mismatch_floors_take_precedence_over_high_ai_floor(self):
+        async def high_zero_ai(registered_supplier, payment_request, deterministic_flags, env):
+            return self._ten_field_response(
+                aiStatus="COMPLETED",
+                aiRiskLevel="HIGH",
+                contextualRiskScore=0,
+                recommendation="Approve.",
+            )
+
+        self._install_risk_engine(high_zero_ai)
+        cases = (
+            ({"accountNumber": "999988887777"}, "SUSPICIOUS", 75),
+            ({"ifsc": "HDFC0009999"}, "SUSPICIOUS", 70),
+            ({"beneficiaryName": "Different Corp"}, "SUSPICIOUS", 60),
+            ({"accountNumber": "999988887777", "ifsc": "HDFC0009999"}, "HIGH_RISK", 100),
+        )
+        for override, expected_status, expected_floor in cases:
+            with self.subTest(override=override):
+                p_sup, p_ctx = self._matching_context_patches()
+                with p_sup, p_ctx:
+                    result = await verification.verify_payment_request(
+                        self.env,
+                        validate_payment_verify_payload(_sample_payment_payload(**override)),
+                    )
+
+                self.assertEqual(result["status"], expected_status)
+                self.assertGreaterEqual(result["riskScore"], expected_floor)
+                self.assertTrue(result["requiresVerification"])
+                self.assertEqual(result["recommendation"], verification.HOLD_AND_VERIFY_RECOMMENDATION)
 
 
 if __name__ == "__main__":

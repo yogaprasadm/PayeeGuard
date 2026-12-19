@@ -51,6 +51,10 @@ STANDARD_PROCEED_NOTE = (
     "receipt, and internal approval before paying."
 )
 
+_VALID_AI_RISK_LEVELS = frozenset({"LOW", "MEDIUM", "HIGH"})
+_OK_AI_STATUSES = frozenset({"OK", "COMPLETED"})
+_AI_HIGH_RISK_SCORE_FLOOR = 60.0
+
 
 def _clamp_score(value: Any, default: float = 0.0, low: float = 0.0, high: float = 100.0) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -145,10 +149,72 @@ def _run_deterministic_checks(
     }
 
 
+def _normalize_score_breakdown(raw_breakdown: Any) -> list[dict[str, Any]]:
+    """Preserve scoreBreakdown entries without assuming every weight is an integer."""
+    if not isinstance(raw_breakdown, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for entry in raw_breakdown:
+        if not isinstance(entry, dict):
+            continue
+        indicator = str(entry.get("indicator") or "").strip()
+        raw_weight = entry.get("weight")
+        weight: int | float | None
+        if raw_weight is None or isinstance(raw_weight, bool):
+            weight = None
+        elif isinstance(raw_weight, (int, float)) and math.isfinite(float(raw_weight)):
+            weight = raw_weight
+        else:
+            weight = None
+        raw_source = entry.get("source")
+        source = str(raw_source).strip() if raw_source is not None else None
+        normalized.append(
+            {
+                "indicator": indicator,
+                "weight": weight,
+                "source": source,
+            }
+        )
+    return normalized
+
+
+def _empty_ai_result(
+    explanation: str,
+    *,
+    ai_status: str,
+    ai_error_detail: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "aiRiskLevel": None,
+        "aiExplanation": explanation,
+        "aiFlags": [],
+        "recommendation": "",
+        "contextualRiskScore": None,
+        "scoreBreakdown": [],
+        "aiStatus": ai_status,
+        "aiErrorDetail": ai_error_detail,
+        "deterministicOverride": None,
+        "modelUsed": None,
+        "contextualRiskIndicators": [],
+        "riskContribution": None,
+        "aiRiskScore": None,
+        "recommendedAction": "",
+    }
+
+
 def _normalize_ai_result(raw_result: Any) -> dict[str, Any]:
-    """Accept camelCase or snake_case keys from Member 3's risk_engine module."""
+    """Normalize Member 3's 10-field risk_engine output (plus legacy aliases)."""
     if not isinstance(raw_result, dict):
         raise ValueError("AI risk engine returned a non-dict response.")
+
+    raw_risk_level = raw_result.get("aiRiskLevel")
+    if raw_risk_level is None:
+        raw_risk_level = raw_result.get("ai_risk_level")
+    risk_level: str | None = None
+    if isinstance(raw_risk_level, str):
+        candidate_level = raw_risk_level.strip().upper()
+        if candidate_level in _VALID_AI_RISK_LEVELS:
+            risk_level = candidate_level
 
     explanation = (
         raw_result.get("aiExplanation")
@@ -159,17 +225,85 @@ def _normalize_ai_result(raw_result: Any) -> dict[str, Any]:
     if not isinstance(explanation, str):
         explanation = str(explanation)
 
-    raw_indicators = (
-        raw_result.get("contextualRiskIndicators")
-        or raw_result.get("contextual_risk_indicators")
-        or raw_result.get("riskIndicators")
-        or raw_result.get("indicators")
-        or []
-    )
+    raw_indicators = raw_result.get("aiFlags")
+    if raw_indicators is None:
+        raw_indicators = raw_result.get("ai_flags")
+    if raw_indicators is None:
+        raw_indicators = raw_result.get("contextualRiskIndicators")
+    if raw_indicators is None:
+        raw_indicators = raw_result.get("contextual_risk_indicators")
+    if raw_indicators is None:
+        raw_indicators = raw_result.get("riskIndicators")
+    if raw_indicators is None:
+        raw_indicators = raw_result.get("indicators")
     if isinstance(raw_indicators, list):
         indicators = [str(item).strip() for item in raw_indicators if str(item).strip()]
     else:
         indicators = []
+
+    raw_recommendation = raw_result.get("recommendation")
+    if raw_recommendation is None:
+        raw_recommendation = raw_result.get("recommendedAction")
+    if raw_recommendation is None:
+        raw_recommendation = raw_result.get("recommended_action")
+    if raw_recommendation is None:
+        raw_recommendation = ""
+    if not isinstance(raw_recommendation, str):
+        raw_recommendation = str(raw_recommendation)
+    recommendation = raw_recommendation.strip()
+
+    raw_contextual_score = raw_result.get("contextualRiskScore")
+    if raw_contextual_score is None:
+        raw_contextual_score = raw_result.get("contextual_risk_score")
+    contextual_risk_score: int | float | None = None
+    if raw_contextual_score is not None:
+        clamped_contextual = _clamp_score(raw_contextual_score, default=0.0, low=0.0, high=100.0)
+        contextual_risk_score = (
+            int(clamped_contextual)
+            if (
+                isinstance(raw_contextual_score, int)
+                and not isinstance(raw_contextual_score, bool)
+                and clamped_contextual.is_integer()
+            )
+            else clamped_contextual
+        )
+
+    raw_breakdown = raw_result.get("scoreBreakdown")
+    if raw_breakdown is None:
+        raw_breakdown = raw_result.get("score_breakdown")
+    score_breakdown = _normalize_score_breakdown(raw_breakdown)
+
+    raw_ai_status = raw_result.get("aiStatus")
+    if raw_ai_status is None:
+        raw_ai_status = raw_result.get("ai_status")
+    ai_status: str | None = None
+    if isinstance(raw_ai_status, str) and raw_ai_status.strip():
+        ai_status = raw_ai_status.strip().upper()
+
+    raw_error_detail = raw_result.get("aiErrorDetail")
+    if raw_error_detail is None:
+        raw_error_detail = raw_result.get("ai_error_detail")
+    ai_error_detail: str | None = None
+    if isinstance(raw_error_detail, str) and raw_error_detail.strip():
+        ai_error_detail = raw_error_detail.strip()
+
+    if ai_status in _OK_AI_STATUSES and risk_level is None:
+        ai_status = "INVALID_RESPONSE"
+        ai_error_detail = "INVALID_AI_RISK_LEVEL"
+
+    raw_override = raw_result.get("deterministicOverride")
+    if raw_override is None:
+        raw_override = raw_result.get("deterministic_override")
+    deterministic_override: bool | None = (
+        raw_override if isinstance(raw_override, bool) else None
+    )
+
+    raw_model_used = raw_result.get("modelUsed")
+    if raw_model_used is None:
+        raw_model_used = raw_result.get("model_used")
+    model_used: str | None = None
+    if isinstance(raw_model_used, str) and raw_model_used.strip():
+        model_used = raw_model_used.strip()
 
     raw_contribution = raw_result.get("riskContribution")
     if raw_contribution is None:
@@ -182,19 +316,23 @@ def _normalize_ai_result(raw_result: Any) -> dict[str, Any]:
         raw_ai_score = raw_result.get("riskScore")
     if raw_ai_score is None:
         raw_ai_score = raw_result.get("risk_score")
-
-    recommendation = (
-        raw_result.get("recommendedAction")
-        or raw_result.get("recommended_action")
-        or raw_result.get("recommendation")
-        or ""
-    )
-    if not isinstance(recommendation, str):
-        recommendation = str(recommendation)
+    if raw_ai_score is None:
+        raw_ai_score = raw_contextual_score
 
     return {
+        # Full 10-field contract from risk_engine.py
+        "aiRiskLevel": risk_level,
         "aiExplanation": explanation.strip(),
-        "contextualRiskIndicators": indicators,
+        "aiFlags": list(indicators),
+        "recommendation": recommendation,
+        "contextualRiskScore": contextual_risk_score,
+        "scoreBreakdown": score_breakdown,
+        "aiStatus": ai_status,
+        "aiErrorDetail": ai_error_detail,
+        "deterministicOverride": deterministic_override,
+        "modelUsed": model_used,
+        # Legacy backend keys preserved for backward compatibility
+        "contextualRiskIndicators": list(indicators),
         "riskContribution": (
             _clamp_score(raw_contribution, default=0.0, low=0.0, high=40.0)
             if raw_contribution is not None
@@ -205,7 +343,7 @@ def _normalize_ai_result(raw_result: Any) -> dict[str, Any]:
             if raw_ai_score is not None
             else None
         ),
-        "recommendedAction": recommendation.strip(),
+        "recommendedAction": recommendation,
     }
 
 
@@ -223,33 +361,50 @@ async def _invoke_ai_risk_engine(
             "WARN",
             "AI risk_engine module is not installed yet; falling back to conservative hold status.",
         )
-        return "unavailable", {
-            "aiExplanation": (
-                "AI risk analysis module is currently unavailable. "
-                "Deterministic verification checks were applied."
-            ),
-            "contextualRiskIndicators": [],
-            "riskContribution": None,
-            "aiRiskScore": None,
-            "recommendedAction": "",
-        }
+        return "unavailable", _empty_ai_result(
+            "AI risk analysis module is currently unavailable. "
+            "Deterministic verification checks were applied.",
+            ai_status="unavailable",
+            ai_error_detail="MODULE_NOT_FOUND",
+        )
 
-    payment_request_for_ai = {
-        key: value for key, value in payment_request.items() if key != "paymentInstructions"
-    }
-    sanitized_supplier, sanitized_payment = sanitize_for_ai(
-        registered_supplier,
-        payment_request_for_ai,
-    )
-
+    # Preserve Step 9.2 privacy protection: never pass raw paymentInstructions or IFSC to AI.
     try:
+        payment_request_for_ai = {
+            key: value for key, value in payment_request.items() if key != "paymentInstructions"
+        }
+        sanitized_supplier, sanitized_payment = sanitize_for_ai(
+            registered_supplier,
+            payment_request_for_ai,
+        )
+        sanitized_supplier.pop("ifsc", None)
+        sanitized_payment.pop("ifsc", None)
         raw_result = await analyze_payment(
             registered_supplier=sanitized_supplier,
             payment_request=sanitized_payment,
             deterministic_flags=list(deterministic_flags),
             env=env,
         )
-        return "ok", _normalize_ai_result(raw_result)
+        normalized = _normalize_ai_result(raw_result)
+        engine_status = normalized["aiStatus"]
+        if engine_status is not None:
+            if engine_status not in _OK_AI_STATUSES:
+                safe_log(
+                    "WARN",
+                    "AI risk_engine returned non-completed status",
+                    supplierId=payment_request.get("supplierId"),
+                    aiStatus=engine_status,
+                    aiErrorDetail=normalized["aiErrorDetail"],
+                )
+            return engine_status, normalized
+        normalized["aiStatus"] = "INVALID_RESPONSE"
+        normalized["aiErrorDetail"] = "MISSING_AI_STATUS"
+        safe_log(
+            "WARN",
+            "AI risk_engine response omitted its status",
+            supplierId=payment_request.get("supplierId"),
+        )
+        return "INVALID_RESPONSE", normalized
     except Exception as exc:
         safe_log(
             "ERROR",
@@ -257,16 +412,12 @@ async def _invoke_ai_risk_engine(
             supplierId=payment_request.get("supplierId"),
             errorType=type(exc).__name__,
         )
-        return "error", {
-            "aiExplanation": (
-                "AI risk analysis encountered an error. "
-                "Deterministic verification checks were applied conservatively."
-            ),
-            "contextualRiskIndicators": [],
-            "riskContribution": None,
-            "aiRiskScore": None,
-            "recommendedAction": "",
-        }
+        return "error", _empty_ai_result(
+            "AI risk analysis encountered an error. "
+            "Deterministic verification checks were applied conservatively.",
+            ai_status="error",
+            ai_error_detail="RUNTIME_ERROR",
+        )
 
 
 def _combine_assessment(
@@ -288,16 +439,22 @@ def _combine_assessment(
         combined_score = max(base_score, blended)
 
     # Critical mismatches and registry issues can never be lowered below their safety floor.
+    ai_ok = ai_status in _OK_AI_STATUSES
+    ai_risk_level = ai_result.get("aiRiskLevel")
+    ai_deterministic_override = bool(ai_result.get("deterministicOverride"))
+    if ai_ok and ai_risk_level == "HIGH":
+        score_floor = max(score_floor, _AI_HIGH_RISK_SCORE_FLOOR)
     final_score = int(round(max(score_floor, min(100.0, combined_score))))
 
     flags = list(deterministic["flags"])
-    contextual_indicators = list(ai_result["contextualRiskIndicators"])
+    contextual_indicators = list(
+        ai_result.get("contextualRiskIndicators") or ai_result.get("aiFlags") or []
+    )
 
     critical_mismatch = bool(deterministic["criticalMismatch"])
     supplier_missing = bool(deterministic["supplierMissing"])
     supplier_unverified = bool(deterministic["supplierUnverified"])
     has_warning_flags = bool(deterministic["hasWarningFlags"])
-    ai_ok = ai_status == "ok"
 
     # Determine final status conservatively.
     if critical_mismatch:
@@ -315,11 +472,17 @@ def _combine_assessment(
     elif final_score >= 85:
         status = "HIGH_RISK"
         requires_verification = True
+    elif ai_deterministic_override or ai_risk_level == "HIGH":
+        status = "HIGH_RISK" if final_score >= 85 else "SUSPICIOUS"
+        requires_verification = True
     elif final_score >= 45 or has_warning_flags:
         status = "SUSPICIOUS" if final_score >= 45 else "PENDING_VERIFICATION"
         requires_verification = True
     elif not ai_ok:
-        # Fail-safe: do not mark SAFE when AI contextual analysis did not run.
+        # Fail-safe: do not mark SAFE when AI contextual analysis did not complete successfully.
+        status = "PENDING_VERIFICATION"
+        requires_verification = True
+    elif ai_risk_level == "MEDIUM":
         status = "PENDING_VERIFICATION"
         requires_verification = True
     elif final_score >= 30 or len(contextual_indicators) > 0:
@@ -330,13 +493,17 @@ def _combine_assessment(
         requires_verification = False
 
     # Enforce safe recommendation whenever verification is required (AI cannot override hold).
-    ai_rec = ai_result["recommendedAction"]
+    ai_rec = ai_result.get("recommendedAction") or ai_result.get("recommendation") or ""
     if critical_mismatch:
         recommendation = HOLD_AND_VERIFY_RECOMMENDATION
     elif supplier_missing or supplier_unverified:
         recommendation = MANUAL_REVIEW_RECOMMENDATION
     elif requires_verification:
-        recommendation = HOLD_AND_VERIFY_RECOMMENDATION if status in {"SUSPICIOUS", "HIGH_RISK"} else MANUAL_REVIEW_RECOMMENDATION
+        recommendation = (
+            HOLD_AND_VERIFY_RECOMMENDATION
+            if status in {"SUSPICIOUS", "HIGH_RISK"}
+            else MANUAL_REVIEW_RECOMMENDATION
+        )
     else:
         recommendation = ai_rec or STANDARD_PROCEED_NOTE
 
