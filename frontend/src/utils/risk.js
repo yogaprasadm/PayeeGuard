@@ -3,6 +3,7 @@ export const RISK_STATUS = {
   SUSPICIOUS: 'SUSPICIOUS',
   HIGH_RISK: 'HIGH_RISK',
   PENDING_VERIFICATION: 'PENDING_VERIFICATION',
+  UNKNOWN: 'UNKNOWN',
 };
 
 /**
@@ -72,7 +73,7 @@ export function normalizeRiskStatus(rawStatus) {
     return RISK_STATUS.SUSPICIOUS;
   }
   if (value.includes('PENDING')) {
-    return RISK_STATUS.PENDING_VERIFICATION;
+    return RISK_STATUS.UNKNOWN;
   }
   return RISK_STATUS.PENDING_VERIFICATION;
 }
@@ -144,6 +145,23 @@ export const RISK_THEME = {
     iconClass: 'text-yellow-300',
     textClass: 'text-yellow-300',
     cardBorder: 'border-l-4 border-l-yellow-400',
+  },
+  [RISK_STATUS.UNKNOWN]: {
+    code: RISK_STATUS.UNKNOWN,
+    label: 'Status unavailable',
+    shortLabel: 'Unknown',
+    badgeClass:
+      'bg-slate-500/15 text-slate-300 ring-1 ring-inset ring-slate-400/30',
+    codeClass: 'bg-slate-400/15 text-slate-200',
+    dotClass: 'bg-slate-400',
+    barClass: 'bg-gradient-to-r from-slate-500 to-slate-400',
+    strokeColor: '#94A3B8',
+    glowColor: 'rgba(148, 163, 184, 0.25)',
+    bannerClass: 'bg-slate-500/10 border-slate-400/25 text-slate-100',
+    softBgClass: 'bg-slate-500/10 border-slate-400/25 text-slate-100',
+    iconClass: 'text-slate-400',
+    textClass: 'text-slate-300',
+    cardBorder: 'border-l-4 border-l-slate-400',
   },
 };
 

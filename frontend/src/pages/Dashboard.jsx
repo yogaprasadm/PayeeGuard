@@ -47,6 +47,7 @@ import {
 } from '../services/api';
 import { formatCurrency } from '../utils/format';
 import { normalizeRiskStatus, RISK_STATUS, getRiskTheme } from '../utils/risk';
+import { PREFERENCES_CHANGED_EVENT, readPreferences } from '../utils/preferences';
 import StatusBadge from '../components/StatusBadge';
 import SecurityOperationsPanel from '../components/SecurityOperationsPanel';
 import { useNotifications } from '../context/NotificationsContext';
@@ -179,6 +180,25 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [dashboardPrefs, setDashboardPrefs] = useState(() => {
+    const prefs = readPreferences();
+    return {
+      recentLimit: prefs.dashboardRecentLimit,
+      showAlertsBreakdown: prefs.dashboardShowAlertsBreakdown,
+    };
+  });
+
+  useEffect(() => {
+    const handlePrefsChange = (event) => {
+      const next = event?.detail || readPreferences();
+      setDashboardPrefs({
+        recentLimit: next.dashboardRecentLimit,
+        showAlertsBreakdown: next.dashboardShowAlertsBreakdown,
+      });
+    };
+    window.addEventListener(PREFERENCES_CHANGED_EVENT, handlePrefsChange);
+    return () => window.removeEventListener(PREFERENCES_CHANGED_EVENT, handlePrefsChange);
+  }, []);
 
   const todayLabel = useMemo(() => formatTodayDate(), []);
 
@@ -367,6 +387,14 @@ export default function Dashboard() {
     const priorityQueue = new Set(priorityAlerts.slice(0, 3));
     return priorityAlerts.filter((alert) => !priorityQueue.has(alert));
   }, [priorityAlerts]);
+
+  const visibleRecentPayments = useMemo(() => {
+    const source =
+      Array.isArray(allPayments) && allPayments.length > 0
+        ? allPayments
+        : recentPayments;
+    return source.slice(0, dashboardPrefs.recentLimit);
+  }, [allPayments, recentPayments, dashboardPrefs.recentLimit]);
 
   const dataSource = IS_MOCK_MODE
     ? {
@@ -1082,7 +1110,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
-                  {recentPayments.map((payment) => {
+                  {visibleRecentPayments.map((payment) => {
                     const theme = getRiskTheme(payment.status);
                     const hasScore = isValidNumber(payment.riskScore);
                     const scoreVal = hasScore
@@ -1171,7 +1199,7 @@ export default function Dashboard() {
               </div>
 
               <div className="divide-y divide-white/[0.06] lg:hidden">
-                {recentPayments.map((payment) => {
+                {visibleRecentPayments.map((payment) => {
                   const theme = getRiskTheme(payment.status);
                   const hasScore = isValidNumber(payment.riskScore);
                   const scoreVal = hasScore
@@ -1381,7 +1409,9 @@ export default function Dashboard() {
       </div>
 
       {/* Additional alerts not already shown in Priority Review */}
-      {!riskAlertsUnavailable && additionalRiskAlerts.length > 0 && (
+      {dashboardPrefs.showAlertsBreakdown &&
+        !riskAlertsUnavailable &&
+        additionalRiskAlerts.length > 0 && (
       <section className="card overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-white/[0.07] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex min-w-0 items-start gap-3">

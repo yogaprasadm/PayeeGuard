@@ -25,6 +25,7 @@ import {
   Info,
   Scale,
   FlaskConical,
+  CircleHelp,
 } from 'lucide-react';
 import { getPayments, getSupplierById } from '../services/api';
 import {
@@ -51,6 +52,7 @@ const STATUS_ICONS = {
   [RISK_STATUS.SUSPICIOUS]: AlertTriangle,
   [RISK_STATUS.HIGH_RISK]: ShieldAlert,
   [RISK_STATUS.PENDING_VERIFICATION]: Clock,
+  [RISK_STATUS.UNKNOWN]: CircleHelp,
 };
 
 const BAND_DESCRIPTIONS = {

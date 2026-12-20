@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ShieldAlert,
   Clock,
+  CircleHelp,
 } from 'lucide-react';
 import { getRiskTheme, normalizeRiskStatus, RISK_STATUS } from '../utils/risk';
 
@@ -11,6 +12,7 @@ const STATUS_ICONS = {
   [RISK_STATUS.SUSPICIOUS]: AlertTriangle,
   [RISK_STATUS.HIGH_RISK]: ShieldAlert,
   [RISK_STATUS.PENDING_VERIFICATION]: Clock,
+  [RISK_STATUS.UNKNOWN]: CircleHelp,
 };
 
 export default function StatusBadge({

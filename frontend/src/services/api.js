@@ -572,6 +572,14 @@ export async function getDashboardStats() {
     recentPayments.filter(
       (p) => normalizeRiskStatus(p.status) !== RISK_STATUS.SAFE
     );
+  const breakdownSafe = statusBreakdown.SAFE ?? statusBreakdown.safe;
+  const breakdownSuspicious =
+    statusBreakdown.SUSPICIOUS ?? statusBreakdown.suspicious;
+  const breakdownHighRisk =
+    statusBreakdown.HIGH_RISK ?? statusBreakdown.high_risk;
+  const breakdownPending =
+    statusBreakdown.PENDING_VERIFICATION ??
+    statusBreakdown.pending_verification;
 
   return {
     totalSuppliers: stats.totalSuppliers ?? stats.total_suppliers ?? null,
@@ -584,38 +592,43 @@ export async function getDashboardStats() {
       stats.total_payment_requests ??
       null,
     safePayments:
-      statusBreakdown.SAFE ??
-      statusBreakdown.safe ??
+      breakdownSafe ??
       stats.safePayments ??
       stats.safe_payments ??
       stats.safeTransactions ??
       stats.safe_transactions ??
       null,
     suspiciousPayments:
-      statusBreakdown.SUSPICIOUS ??
-      statusBreakdown.suspicious ??
-      stats.suspiciousPayments ??
-      stats.suspicious_payments ??
-      stats.suspiciousTransactions ??
-      stats.suspicious_transactions ??
+      breakdownSuspicious !== null &&
+      breakdownSuspicious !== undefined &&
+      breakdownHighRisk !== null &&
+      breakdownHighRisk !== undefined
+        ? Number(breakdownSuspicious) + Number(breakdownHighRisk)
+        : breakdownSuspicious ??
+          stats.suspiciousPayments ??
+          stats.suspicious_payments ??
+          stats.suspiciousTransactions ??
+          stats.suspicious_transactions ??
+          null,
+    suspiciousOnlyCount:
+      breakdownSuspicious ??
+      stats.suspiciousOnlyCount ??
+      stats.suspicious_only_count ??
       null,
-    suspiciousOnlyCount: stats.suspiciousOnlyCount ?? stats.suspicious_only_count,
     highRiskPayments:
-      statusBreakdown.HIGH_RISK ??
-      statusBreakdown.high_risk ??
+      breakdownHighRisk ??
       stats.highRiskPayments ??
       stats.high_risk_payments ??
       stats.highRisk ??
       null,
     pendingVerifications:
-      stats.pendingVerificationCount ??
-      stats.pending_verification_count ??
-      statusBreakdown.PENDING_VERIFICATION ??
-      statusBreakdown.pending_verification ??
+      breakdownPending ??
       stats.pendingVerifications ??
       stats.pending_verifications ??
       stats.pendingPayments ??
       stats.pending_payments ??
+      stats.pendingVerificationCount ??
+      stats.pending_verification_count ??
       null,
     recentPayments,
     riskAlerts: Array.isArray(alertsRaw)
