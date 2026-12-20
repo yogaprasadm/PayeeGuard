@@ -41,7 +41,7 @@ backend/
 
 ### Member 3 (AI Developer) – `backend/src/services/risk_engine.py`
 
-This branch intentionally **does not include or overwrite** `backend/src/services/risk_engine.py` to avoid merge conflicts.
+The AI risk engine is maintained by Member 3 in `backend/src/services/risk_engine.py`. Coordinate changes to this file with Member 3 to avoid merge conflicts. Do not overwrite the AI implementation during backend integration.
 
 When `backend/src/services/risk_engine.py` is present, `verification.py` imports and calls:
 

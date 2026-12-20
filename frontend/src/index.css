@@ -56,6 +56,34 @@
     @apply rounded-2xl border border-white/[0.08] bg-surface-card/90 shadow-card backdrop-blur-sm;
   }
 
+  html[data-density='compact'] main .card:not(.overflow-hidden) {
+    border-radius: 0.75rem;
+    padding: 1rem !important;
+  }
+
+  html[data-density='compact'] main .card.overflow-hidden {
+    border-radius: 0.75rem;
+  }
+
+  html[data-density='compact'] main .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 1rem;
+  }
+
+  html[data-compact-view='true'] main .table-th {
+    padding: 0.5rem 0.75rem;
+  }
+
+  html[data-compact-view='true'] main .table-td {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  html[data-compact-view='true'] main td,
+  html[data-compact-view='true'] main th {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+
   .card-hover {
     @apply transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400/30 hover:bg-cyber-800/90 hover:shadow-panel;
   }
@@ -121,6 +149,15 @@
   .cyber-canvas {
     background-attachment: scroll;
   }
+}
+
+html[data-reduced-motion='true'] *,
+html[data-reduced-motion='true'] *::before,
+html[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0.01ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
