@@ -19,6 +19,8 @@ import {
   Server,
   FlaskConical,
   ChevronRight,
+  UserRound,
+  Settings as SettingsIcon,
 } from 'lucide-react';
 import {
   API_BASE_URL,
@@ -48,6 +50,13 @@ const NAV_SECTIONS = [
     items: [
       { to: '/suppliers', label: 'Supplier Management', icon: Building2, end: true },
       { to: '/suppliers/register', label: 'Add Supplier', icon: UserPlus },
+    ],
+  },
+  {
+    label: 'Account',
+    items: [
+      { to: '/profile', label: 'My Profile', icon: UserRound, end: true },
+      { to: '/settings', label: 'Settings', icon: SettingsIcon, end: true },
     ],
   },
 ];
@@ -91,6 +100,18 @@ function getBreadcrumbs(pathname, cachedResult) {
     return [
       { label: 'Verification', to: '/payments' },
       { label: 'Verify a Payment', to: null },
+    ];
+  }
+  if (pathname === '/profile') {
+    return [
+      { label: 'Account', to: null },
+      { label: 'My Profile', to: null },
+    ];
+  }
+  if (pathname === '/settings') {
+    return [
+      { label: 'Account', to: null },
+      { label: 'Settings', to: null },
     ];
   }
   if (pathname === '/payments/result') {

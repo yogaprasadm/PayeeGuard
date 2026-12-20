@@ -47,6 +47,7 @@ import {
 } from '../services/api';
 import { formatCurrency } from '../utils/format';
 import { normalizeRiskStatus, RISK_STATUS, getRiskTheme } from '../utils/risk';
+import { PREFERENCES_CHANGED_EVENT, readPreferences } from '../utils/preferences';
 import StatusBadge from '../components/StatusBadge';
 import SecurityOperationsPanel from '../components/SecurityOperationsPanel';
 import { useNotifications } from '../context/NotificationsContext';
@@ -181,6 +182,25 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [dashboardPrefs, setDashboardPrefs] = useState(() => {
+    const prefs = readPreferences();
+    return {
+      recentLimit: prefs.dashboardRecentLimit,
+      showAlertsBreakdown: prefs.dashboardShowAlertsBreakdown,
+    };
+  });
+
+  useEffect(() => {
+    const handlePrefsChange = (event) => {
+      const next = event?.detail || readPreferences();
+      setDashboardPrefs({
+        recentLimit: next.dashboardRecentLimit,
+        showAlertsBreakdown: next.dashboardShowAlertsBreakdown,
+      });
+    };
+    window.addEventListener(PREFERENCES_CHANGED_EVENT, handlePrefsChange);
+    return () => window.removeEventListener(PREFERENCES_CHANGED_EVENT, handlePrefsChange);
+  }, []);
 
   const todayLabel = useMemo(() => formatTodayDate(), []);
 
@@ -371,6 +391,14 @@ export default function Dashboard() {
     const priorityQueue = new Set(priorityAlerts.slice(0, 3));
     return priorityAlerts.filter((alert) => !priorityQueue.has(alert));
   }, [priorityAlerts]);
+
+  const visibleRecentPayments = useMemo(() => {
+    const source =
+      Array.isArray(allPayments) && allPayments.length > 0
+        ? allPayments
+        : recentPayments;
+    return source.slice(0, dashboardPrefs.recentLimit);
+  }, [allPayments, recentPayments, dashboardPrefs.recentLimit]);
 
   const dataSource = IS_MOCK_MODE
     ? {
@@ -1073,20 +1101,20 @@ export default function Dashboard() {
             </div>
           ) : (
             <>
-              <div className="hidden overflow-x-auto lg:block">
-              <table className="w-full min-w-[860px] table-fixed divide-y divide-white/[0.06] text-left text-sm">
+              <div className="hidden overflow-x-auto xl:block">
+              <table className="w-full min-w-[860px] table-auto divide-y divide-white/[0.06] text-left text-sm">
                 <thead className="bg-white/[0.025]">
                   <tr>
-                    <th className="table-th w-[20%]">Supplier</th>
-                    <th className="table-th w-[13%]">Invoice</th>
-                    <th className="table-th w-[13%] text-right">Amount</th>
-                    <th className="table-th w-[21%]">Status</th>
-                    <th className="table-th w-[15%]">Risk</th>
-                    <th className="table-th w-[18%] text-right">Date</th>
+                    <th className="table-th min-w-[155px] whitespace-nowrap px-4">Supplier</th>
+                    <th className="table-th min-w-[110px] whitespace-nowrap px-4">Invoice</th>
+                    <th className="table-th min-w-[105px] whitespace-nowrap px-4 text-right">Amount</th>
+                    <th className="table-th min-w-[170px] whitespace-nowrap px-4">Status</th>
+                    <th className="table-th min-w-[128px] whitespace-nowrap px-4">Risk Score</th>
+                    <th className="table-th min-w-[120px] whitespace-nowrap px-4 text-right">Date</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.05]">
-                  {recentPayments.map((payment) => {
+                  {visibleRecentPayments.map((payment) => {
                     const theme = getRiskTheme(payment.status);
                     const hasScore = isValidNumber(payment.riskScore);
                     const scoreVal = hasScore
@@ -1119,36 +1147,41 @@ export default function Dashboard() {
                           canOpen ? 'cursor-pointer' : ''
                         }`}
                       >
-                        <td className="max-w-[14rem] px-5 py-3.5">
-                          <div className="truncate font-medium text-white" title={payment.supplierName || payment.beneficiaryName}>
+                        <td className="px-4 py-3.5 align-middle">
+                          <div className="max-w-[13rem] truncate font-medium text-white" title={payment.supplierName || payment.beneficiaryName}>
                             {payment.supplierName || payment.beneficiaryName || '—'}
                           </div>
                           {payment.supplierId && (
-                            <div className="font-mono text-[11px] text-slate-400">
+                            <div className="max-w-[13rem] truncate font-mono text-[11px] text-slate-400">
                               {payment.supplierId}
                             </div>
                           )}
                         </td>
-                        <td className="max-w-[11rem] px-5 py-3.5 font-mono text-xs font-medium text-slate-200">
-                          <span className="block truncate" title={payment.invoiceNumber || payment.id || 'Unavailable'}>
+                        <td className="px-4 py-3.5 align-middle font-mono text-xs font-medium text-slate-200">
+                          <span className="block max-w-[9.5rem] truncate" title={payment.invoiceNumber || payment.id || 'Unavailable'}>
                             {invoice}
                           </span>
                         </td>
-                        <td className="px-5 py-3.5 text-right font-semibold text-white tabular-nums">
+                        <td className="whitespace-nowrap px-4 py-3.5 align-middle text-right font-semibold text-white tabular-nums">
                           {formatCurrency(payment.amount)}
                         </td>
-                        <td className="px-5 py-3.5">
-                          <StatusBadge status={payment.status} />
+                        <td className="whitespace-nowrap px-4 py-3.5 align-middle">
+                          <div className="inline-flex max-w-full items-center">
+                            <StatusBadge status={payment.status} />
+                          </div>
                         </td>
-                        <td className="px-5 py-3.5">
+                        <td className="whitespace-nowrap px-4 py-3.5 align-middle">
                           {hasScore ? (
-                            <div className="flex items-center gap-2 whitespace-nowrap">
+                            <div className="inline-flex min-w-[96px] items-center gap-2.5 whitespace-nowrap">
                               <span
-                                className={`w-7 text-xs font-bold tabular-nums ${theme.textClass}`}
+                                className={`w-7 shrink-0 text-right text-xs font-bold tabular-nums ${theme.textClass}`}
                               >
                                 {scoreVal}
                               </span>
-                              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]">
+                              <div
+                                className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-white/[0.08]"
+                                aria-hidden="true"
+                              >
                                 <div
                                   className={`h-full rounded-full ${theme.barClass}`}
                                   style={{ width: `${scoreVal}%` }}
@@ -1159,7 +1192,7 @@ export default function Dashboard() {
                             <span className="text-xs font-medium text-slate-400">N/A</span>
                           )}
                         </td>
-                        <td className="px-5 py-3.5 align-middle text-right text-xs text-slate-400">
+                        <td className="whitespace-nowrap px-4 py-3.5 align-middle text-right text-xs text-slate-400">
                           <div className="whitespace-nowrap font-medium text-slate-200">
                             {formatPaymentDate(payment.createdAt)}
                           </div>
@@ -1174,8 +1207,8 @@ export default function Dashboard() {
               </table>
               </div>
 
-              <div className="divide-y divide-white/[0.06] lg:hidden">
-                {recentPayments.map((payment) => {
+              <div className="divide-y divide-white/[0.06] xl:hidden">
+                {visibleRecentPayments.map((payment) => {
                   const theme = getRiskTheme(payment.status);
                   const hasScore = isValidNumber(payment.riskScore);
                   const scoreVal = hasScore
@@ -1193,8 +1226,8 @@ export default function Dashboard() {
                           : ''
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
+                      <div className="flex flex-wrap items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
                           <p
                             className="truncate text-sm font-semibold text-white"
                             title={payment.supplierName || payment.beneficiaryName}
@@ -1202,12 +1235,14 @@ export default function Dashboard() {
                             {payment.supplierName || payment.beneficiaryName || 'Supplier unavailable'}
                           </p>
                           {payment.supplierId && (
-                            <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
                               {payment.supplierId}
                             </p>
                           )}
                         </div>
-                        <StatusBadge status={payment.status} showIcon={false} />
+                        <div className="shrink-0">
+                          <StatusBadge status={payment.status} showIcon={false} />
+                        </div>
                       </div>
 
                       <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3">
@@ -1219,24 +1254,24 @@ export default function Dashboard() {
                             {invoice}
                           </p>
                         </div>
-                        <div className="text-right">
+                        <div className="min-w-0 text-right">
                           <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                             Amount
                           </p>
-                          <p className="mt-1 font-semibold text-white tabular-nums">
+                          <p className="mt-1 truncate font-semibold text-white tabular-nums">
                             {formatCurrency(payment.amount)}
                           </p>
                         </div>
-                        <div className="col-span-2 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-2.5">
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-white/[0.06] pt-2.5">
+                          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                             Risk score
                           </span>
                           {hasScore ? (
-                            <span className="inline-flex items-center gap-2">
-                              <span className={`text-xs font-bold tabular-nums ${theme.textClass}`}>
+                            <span className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap">
+                              <span className={`min-w-[1.75rem] text-right text-xs font-bold tabular-nums ${theme.textClass}`}>
                                 {scoreVal}
                               </span>
-                              <span className="h-1.5 w-16 overflow-hidden rounded-full bg-white/[0.08]">
+                              <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-white/[0.08]" aria-hidden="true">
                                 <span
                                   className={`block h-full rounded-full ${theme.barClass}`}
                                   style={{ width: `${scoreVal}%` }}
@@ -1343,10 +1378,12 @@ export default function Dashboard() {
                         className="w-full min-w-0 rounded-xl px-3 py-3 text-left transition-colors hover:bg-white/[0.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300/70 disabled:cursor-default disabled:hover:bg-transparent"
                       >
                         <div className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="min-w-0 truncate font-mono text-xs font-semibold text-white" title={invoice}>
+                          <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold text-white" title={invoice}>
                             {invoice}
                           </span>
-                          <StatusBadge status={item.status} showIcon={false} />
+                          <div className="shrink-0">
+                            <StatusBadge status={item.status} showIcon={false} />
+                          </div>
                         </div>
                         <div className="mt-1 truncate text-xs text-slate-400">
                           {item.supplierName || item.beneficiaryName || 'Supplier unavailable'}
@@ -1385,7 +1422,9 @@ export default function Dashboard() {
       </div>
 
       {/* Additional alerts not already shown in Priority Review */}
-      {!riskAlertsUnavailable && additionalRiskAlerts.length > 0 && (
+      {dashboardPrefs.showAlertsBreakdown &&
+        !riskAlertsUnavailable &&
+        additionalRiskAlerts.length > 0 && (
       <section className="card overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-white/[0.07] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex min-w-0 items-start gap-3">

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { IS_MOCK_MODE, registerSupplier } from '../services/api';
 import { formatIfsc, maskAccountNumber } from '../utils/format';
+import { useNotifications } from '../context/NotificationsContext';
 
 const INITIAL_FORM = {
   supplierId: '',
@@ -88,6 +89,7 @@ function CopyIdButton({ value }) {
 }
 
 export default function RegisterSupplier() {
+  const { registerSupplierEvent } = useNotifications();
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -211,6 +213,7 @@ export default function RegisterSupplier() {
     try {
       const created = await registerSupplier(payload);
       setCreatedSupplier(created);
+      registerSupplierEvent(created);
       handleReset();
     } catch (err) {
       setApiError(

@@ -13,6 +13,11 @@ import {
   subscribeToApiConnectionState,
 } from '../services/api';
 import { normalizeRiskStatus, RISK_STATUS } from '../utils/risk';
+import {
+  DEFAULT_PREFERENCES,
+  PREFERENCE_KEYS,
+  readBooleanPreference,
+} from '../utils/preferences';
 
 const STORAGE_KEY = 'payeeguard_notifications_v1';
 const NotificationsContext = createContext(null);
@@ -71,6 +76,18 @@ export function NotificationsProvider({ children }) {
   }, [notifications]);
 
   const upsertNotification = useCallback((notification) => {
+    if (
+      notification.category === 'SYSTEM' &&
+      !readBooleanPreference(PREFERENCE_KEYS.general, DEFAULT_PREFERENCES.general)
+    ) {
+      return;
+    }
+    if (
+      notification.category === 'SUPPLIER' &&
+      !readBooleanPreference(PREFERENCE_KEYS.supplier, DEFAULT_PREFERENCES.supplier)
+    ) {
+      return;
+    }
     setNotifications((current) => {
       if (notification.deduplicationKey) {
         const exists = current.some(
@@ -95,7 +112,11 @@ export function NotificationsProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (IS_MOCK_MODE || apiConnectionState !== 'unavailable') return;
+    if (
+      IS_MOCK_MODE ||
+      apiConnectionState !== 'unavailable' ||
+      !readBooleanPreference(PREFERENCE_KEYS.general, DEFAULT_PREFERENCES.general)
+    ) return;
     upsertNotification({
       deduplicationKey: 'system-api-unavailable',
       category: 'SYSTEM',
@@ -113,6 +134,17 @@ export function NotificationsProvider({ children }) {
       payments.forEach((payment) => {
         const category = statusCategory(payment.status);
         if (!category) return;
+        if (
+          category === 'HIGH_RISK' &&
+          !readBooleanPreference(PREFERENCE_KEYS.highRisk, DEFAULT_PREFERENCES.highRisk)
+        ) return;
+        if (
+          category !== 'HIGH_RISK' &&
+          !readBooleanPreference(
+            PREFERENCE_KEYS.paymentVerification,
+            DEFAULT_PREFERENCES.paymentVerification
+          )
+        ) return;
         const paymentId = payment.id || payment.paymentId;
         if (!paymentId) return;
         const mockPrefix = IS_MOCK_MODE ? 'Mock preview: ' : '';
@@ -143,6 +175,17 @@ export function NotificationsProvider({ children }) {
       const category = statusCategory(result?.status);
       const paymentId = result?.id || result?.paymentId;
       if (!category || !paymentId) return;
+      if (
+        category === 'HIGH_RISK' &&
+        !readBooleanPreference(PREFERENCE_KEYS.highRisk, DEFAULT_PREFERENCES.highRisk)
+      ) return;
+      if (
+        category !== 'HIGH_RISK' &&
+        !readBooleanPreference(
+          PREFERENCE_KEYS.paymentVerification,
+          DEFAULT_PREFERENCES.paymentVerification
+        )
+      ) return;
       const mockPrefix = IS_MOCK_MODE ? 'Mock preview: ' : '';
       upsertNotification({
         deduplicationKey: `payment-${paymentId}-${category}`,
@@ -159,6 +202,30 @@ export function NotificationsProvider({ children }) {
           ? `/suppliers?supplierId=${encodeURIComponent(result.supplierId)}`
           : null,
         destination: `/payments/${encodeURIComponent(paymentId)}`,
+        source: IS_MOCK_MODE ? 'mock' : 'live',
+      });
+    },
+    [upsertNotification]
+  );
+
+  const registerSupplierEvent = useCallback(
+    (supplier) => {
+      const supplierId = supplier?.id || supplier?.supplierId;
+      if (!supplierId) return;
+      if (!readBooleanPreference(PREFERENCE_KEYS.supplier, DEFAULT_PREFERENCES.supplier)) {
+        return;
+      }
+      const mockPrefix = IS_MOCK_MODE ? 'Mock preview: ' : '';
+      const supplierName = supplier.supplierName || supplier.name || supplierId;
+      upsertNotification({
+        deduplicationKey: `supplier-registered-${supplierId}`,
+        category: 'SUPPLIER',
+        severity: 'information',
+        title: `${mockPrefix}Supplier registered`,
+        description: `${supplierName} (${supplierId}) was added to the supplier registry.`,
+        timestamp: supplier.createdAt || new Date().toISOString(),
+        supplierId,
+        supplierDestination: `/suppliers?supplierId=${encodeURIComponent(supplierId)}`,
         source: IS_MOCK_MODE ? 'mock' : 'live',
       });
     },
@@ -192,6 +259,7 @@ export function NotificationsProvider({ children }) {
       storageError,
       ingestPaymentRecords,
       registerVerification,
+      registerSupplierEvent,
       markAsRead,
       markAllAsRead,
       removeNotification,
@@ -203,6 +271,7 @@ export function NotificationsProvider({ children }) {
       storageError,
       ingestPaymentRecords,
       registerVerification,
+      registerSupplierEvent,
       markAsRead,
       markAllAsRead,
       removeNotification,

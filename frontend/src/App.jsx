@@ -11,6 +11,8 @@ const VerificationResult = lazy(() => import('./pages/VerificationResult'));
 const PaymentHistory = lazy(() => import('./pages/PaymentHistory'));
 const SupplierManagement = lazy(() => import('./pages/SupplierManagement'));
 const NotificationCentre = lazy(() => import('./pages/NotificationCentre'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Settings = lazy(() => import('./pages/Settings'));
 const Login = lazy(() => import('./pages/Login'));
 
 function PageLoadingFallback() {
@@ -49,6 +51,8 @@ function ProtectedRoutes() {
           <Route path="/payments/result" element={<VerificationResult />} />
           <Route path="/payments/:id" element={<VerificationResult />} />
           <Route path="/notifications" element={<NotificationCentre />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
