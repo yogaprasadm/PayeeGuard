@@ -120,7 +120,7 @@ function normalizeSupplier(raw) {
     beneficiaryName:
       raw.beneficiaryName ?? raw.beneficiary_name ?? raw.verifiedBeneficiaryName ?? '',
     accountNumberMasked: String(accountNumberMasked),
-    accountNumber: String(accountNumberMasked),
+    accountNumber: String(raw.accountNumber ?? raw.account_number ?? ''),
     accountLast4: raw.accountLast4 ?? raw.account_last4 ?? '',
     ifsc: String(raw.ifsc ?? raw.ifscCode ?? raw.ifsc_code ?? '').toUpperCase(),
     bankName: raw.bankName ?? raw.bank_name ?? '',

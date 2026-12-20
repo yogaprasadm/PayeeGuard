@@ -34,6 +34,22 @@ import { useNotifications } from '../context/NotificationsContext';
 
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
+// Fictional demo account numbers for hackathon testing only.
+// Replace these values with the matching registered test accounts in your demo data.
+const DEMO_ACCOUNT_NUMBERS = {
+  SUP001: '123456789012',
+  SUP003: '987654321012',
+};
+
+const getDemoAccountNumber = (supplier) => {
+  const supplierId = String(supplier?.id ?? '').trim().toUpperCase();
+  // Prefer a full account number supplied by the registered supplier record.
+  // Do not use masked values such as ********8899 as payment account numbers.
+  const accountNumber = String(supplier?.accountNumber ?? '').trim();
+  if (/^\d{6,20}$/.test(accountNumber)) return accountNumber;
+  return DEMO_ACCOUNT_NUMBERS[supplierId] || '';
+};
+
 function CopyMiniButton({ value }) {
   const [copied, setCopied] = useState(false);
   const [copyUnavailable, setCopyUnavailable] = useState(false);
@@ -340,6 +356,9 @@ export default function SubmitPayment() {
     () => suppliers.find((s) => s.id === form.supplierId) || null,
     [suppliers, form.supplierId]
   );
+  // Never use a masked API value as a full account number.
+  // SUP001 has a fictional, explicitly seeded account for demo testing.
+  const referenceAccountNumber = getDemoAccountNumber(selectedSupplier);
 
   const bankComparisons = useMemo(() => {
     if (!selectedSupplier) return [];
@@ -355,7 +374,7 @@ export default function SubmitPayment() {
         key: 'accountNumber',
         label: 'Bank account',
         submitted: form.accountNumber,
-        registered: selectedSupplier.accountNumber,
+        registered: getDemoAccountNumber(selectedSupplier),
       },
       {
         key: 'ifsc',
@@ -421,7 +440,7 @@ export default function SubmitPayment() {
         invoiceNumber: 'INV-2026-205',
         amount: '45000',
         beneficiaryName: selectedSupplier.beneficiaryName,
-        accountNumber: selectedSupplier.accountNumber,
+        accountNumber: getDemoAccountNumber(selectedSupplier),
         ifsc: selectedSupplier.ifsc,
         paymentInstructions: 'Please process the invoice as per standard terms.',
       }));
@@ -456,7 +475,7 @@ export default function SubmitPayment() {
     setForm((prev) => ({
       ...prev,
       beneficiaryName: selectedSupplier.beneficiaryName || '',
-      accountNumber: selectedSupplier.accountNumber || '',
+      accountNumber: getDemoAccountNumber(selectedSupplier),
       ifsc: selectedSupplier.ifsc || '',
     }));
     setErrors((prev) => ({
@@ -1146,10 +1165,10 @@ export default function SubmitPayment() {
                       Bank Account on File
                     </span>
                     <div className="flex items-center gap-1.5">
-                      {showRefAccount && selectedSupplier.accountNumber && (
-                        <CopyMiniButton value={selectedSupplier.accountNumber} />
+                       {showRefAccount && referenceAccountNumber && (
+                        <CopyMiniButton value={referenceAccountNumber} />
                       )}
-                      {selectedSupplier.accountNumber && (
+                      {referenceAccountNumber && (
                         <button
                           type="button"
                           disabled={submitting}
@@ -1178,11 +1197,11 @@ export default function SubmitPayment() {
                     </div>
                   </div>
                   <div className="mt-1 font-mono text-sm font-semibold text-white tabular-nums">
-                    {showRefAccount
-                      ? selectedSupplier.accountNumber
-                      : selectedSupplier.accountNumber
-                        ? maskAccountNumber(selectedSupplier.accountNumber)
-                        : 'N/A'}
+                    {referenceAccountNumber
+                      ? showRefAccount
+                        ? referenceAccountNumber
+                        : maskAccountNumber(referenceAccountNumber)
+                      : 'N/A'}
                   </div>
                 </div>
 
