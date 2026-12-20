@@ -128,7 +128,9 @@ function RiskBarTooltip({ active, payload }) {
   const item = payload[0].payload;
   return (
     <DarkTooltipCard>
-      <div className="font-mono font-semibold text-white">{item.invoice}</div>
+      <div className="max-w-64 break-all font-mono font-semibold text-white">
+        {item.fullId || item.invoice}
+      </div>
       <div className="mt-0.5 text-slate-300">{item.supplier}</div>
       <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-white/10 pt-1.5 tabular-nums">
         <span className="text-slate-400">Risk Score</span>
@@ -310,12 +312,14 @@ export default function Dashboard() {
       .map((p) => {
         const theme = getRiskTheme(p.status);
         const inv = String(p.invoiceNumber || p.id || 'TXN');
+        const shortTransactionId =
+          inv.length > 10 ? `${inv.slice(0, 3)}...${inv.slice(-3)}` : inv;
         return {
           id: p.id,
           raw: p,
           invoice: inv,
-          shortLabel:
-            inv.length > 12 ? `${inv.slice(0, 4)}…${inv.slice(-4)}` : inv,
+          fullId: p.id || inv,
+          shortLabel: shortTransactionId,
           supplier: p.supplierName || p.beneficiaryName || 'Supplier',
           riskScore: Math.min(Math.max(Number(p.riskScore), 0), 100),
           amount: p.amount,
@@ -878,7 +882,7 @@ export default function Dashboard() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={riskBarData}
-                  margin={{ top: 12, right: 16, left: 0, bottom: 12 }}
+                  margin={{ top: 12, right: 16, left: 0, bottom: 64 }}
                   role="presentation"
                   aria-hidden="true"
                 >
@@ -892,12 +896,12 @@ export default function Dashboard() {
                     tick={{
                       fill: '#CBD5E1',
                       fontSize: 10,
-                      angle: 0,
-                      textAnchor: 'middle',
+                      angle: -35,
+                      textAnchor: 'end',
                     }}
-                    height={40}
+                    height={76}
                     interval={0}
-                    tickMargin={8}
+                    tickMargin={12}
                     axisLine={{ stroke: 'rgba(148,163,184,0.2)' }}
                     tickLine={false}
                   />
