@@ -73,9 +73,9 @@ export function normalizeRiskStatus(rawStatus) {
     return RISK_STATUS.SUSPICIOUS;
   }
   if (value.includes('PENDING')) {
-    return RISK_STATUS.UNKNOWN;
+    return RISK_STATUS.PENDING_VERIFICATION;
   }
-  return RISK_STATUS.PENDING_VERIFICATION;
+  return RISK_STATUS.UNKNOWN;
 }
 
 export const RISK_THEME = {
